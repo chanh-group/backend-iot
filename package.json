@@ -6,10 +6,12 @@
   "scripts": {
     "test": "bun test test/unit --coverage",
     "typecheck": "bun check",
-    "fmt": "bun fmt"
+    "fmt": "bun fmt",
+    "lint": "oxlint --deny-warnings src index.ts test"
   },
   "devDependencies": {
-    "@types/bun": "latest"
+    "@types/bun": "latest",
+    "oxlint": "^1.96.0"
   },
   "peerDependencies": {
     "typescript": "^7"

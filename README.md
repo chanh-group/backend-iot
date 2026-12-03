@@ -19,7 +19,8 @@ Available checks and formatting:
 ```bash
 bun run test
 bun run typecheck
-bun run fmt
+bun run fmt --check
+bun run lint
 ```
 
 This project was created using `bun init` in Bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
