@@ -1,0 +1,4 @@
+[test]
+coverage = true
+coverageReporter = ["text"]
+coverageThreshold = { lines = 0.86, functions = 0.86 }

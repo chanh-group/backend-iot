@@ -1,24 +1,25 @@
 # backend-iot
 
-To install dependencies:
+Install dependencies:
 
 ```bash
 bun install
 ```
 
-To run:
+Run the server:
 
 ```bash
 bun run index.ts
 ```
 
-To type check:
+`GET /api/health` reports liveness only; it does not check PostgreSQL or MQTT.
+
+Available checks and formatting:
 
 ```bash
-bun check
+bun run test
+bun run typecheck
+bun run fmt
 ```
 
-Run `bun fmt` to format the code.
-
-This project was created using `bun init` in bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
-# backend-iot
+This project was created using `bun init` in Bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
