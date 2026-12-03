@@ -6,11 +6,50 @@ Install dependencies:
 bun install
 ```
 
-Run the server:
+Provide `DATABASE_URL`, `MQTT_URL`, `MQTT_USERNAME`, and `MQTT_PASSWORD`
+through your local secret manager or shell environment (do not commit them or put
+real credentials in shell history).
+For local development, `MQTT_URL` may use `mqtt://`; production requires `mqtts://`
+and uses normal certificate verification. Embedded MQTT URL credentials and
+certificate-verification overrides are rejected. Do not use an insecure TLS
+override.
 
 ```bash
+export DATABASE_URL='<secret PostgreSQL connection URL>'
+export MQTT_URL='mqtt://localhost:1883' # use mqtts://broker:8883 in production
+read -rp 'MQTT username: ' MQTT_USERNAME; export MQTT_USERNAME
+read -rsp 'MQTT password: ' MQTT_PASSWORD; printf '\n'; export MQTT_PASSWORD
+```
+
+Apply the checked-in schema migration before starting the service:
+
+```bash
+bunx drizzle-kit migrate
 bun run index.ts
 ```
+
+The migration command uses `DATABASE_URL` from the environment. Startup checks
+that the required `nodes` and `readings` tables exist before it connects MQTT,
+so an unavailable database or unapplied schema fails startup without subscribing.
+
+Register a node explicitly after migration. The example supplies only the node
+ID; `psql` prompts for the database password:
+
+```bash
+psql --host=localhost --username='<local-db-user>' --dbname=iot --password \
+  --set=node_id=kho_A_01 \
+  --command="INSERT INTO nodes (node_id) VALUES (:'node_id') ON CONFLICT (node_id) DO NOTHING"
+```
+
+The password is not exposed in the command line. Repeat with the node's approved
+ID. Registration never creates MQTT credentials;
+configure per-node broker accounts and ACLs separately through the broker's
+secret-management process.
+
+`NODE_ENV` defaults to `development`, `LOG_LEVEL` to `info`, and `PORT` to
+`3000`. Invalid or missing configuration stops startup without printing its
+values. On `SIGINT`/`SIGTERM`, each service resource is closed even if another
+close operation fails.
 
 `GET /api/health` reports liveness only; it does not check PostgreSQL or MQTT.
 
@@ -42,3 +81,49 @@ bun run lint
 ```
 
 This project was created using `bun init` in Bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+
+## Local Docker development
+
+Docker Compose starts PostgreSQL 16, Mosquitto and the backend. The one-shot
+`migrate` service applies Drizzle migrations after PostgreSQL is healthy and
+must complete successfully before the backend starts. To apply migrations
+explicitly, run `docker compose run --rm migrate`; then `docker compose up -d`
+starts the stack. No database or broker credentials are committed.
+
+Create a local `.env` and set `POSTGRES_PASSWORD` and `MQTT_PASSWORD` to
+strong, distinct values. Restrict access to that file:
+
+```sh
+chmod 600 .env
+```
+
+Do not pass real passwords as command-line arguments or commit `.env`.
+Compose interpolation may print values in `docker compose config`; do not run it
+with real secrets when sharing or capturing output.
+
+Create the broker password file interactively, so passwords are prompted rather
+than included in shell history or command arguments:
+
+```sh
+docker run --rm -it -v "$PWD/docker/mosquitto:/mosquitto/config" \
+  eclipse-mosquitto:2 mosquitto_passwd -c /mosquitto/config/password_file backend
+docker run --rm -it -v "$PWD/docker/mosquitto:/mosquitto/config" \
+  eclipse-mosquitto:2 mosquitto_passwd /mosquitto/config/password_file kho_A_01
+```
+
+Repeat the second command for each node. A node's MQTT username must equal its
+registered node ID: the ACL limits it to publishing its own telemetry/status/
+event and subscribing to its own cmd/config topics. Register the ID in the
+`nodes` table separately after migration; Compose does not provision nodes or
+create per-node credentials. Keep the password file local and backed up through
+a secure channel. Recreate the broker after changing it:
+`docker compose restart mosquitto`.
+
+MQTT is plaintext in this local-only configuration. The broker and backend ports
+bind to loopback by default (`127.0.0.1:1883` and `127.0.0.1:3000`). Nodes on
+the same host can connect to `localhost:1883`. To permit nodes on a trusted LAN,
+set `MQTT_BIND_ADDRESS` to the host's specific LAN address, not `0.0.0.0` unless
+you intentionally accept exposure on every interface, and restrict access with
+a firewall. Plaintext credentials/traffic are not safe on untrusted networks;
+this Compose setup is not production TLS. `BACKEND_BIND_ADDRESS` can similarly
+override the backend bind, and `MQTT_PORT` / `BACKEND_PORT` change host ports.

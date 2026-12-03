@@ -1,0 +1,97 @@
+import { describe, expect, test } from "bun:test";
+import { loadConfig, parseConfig } from "../../../src/config.ts";
+
+const requiredEnv = {
+  DATABASE_URL: "postgres://db",
+  MQTT_URL: "mqtt://broker",
+  MQTT_USERNAME: "backend",
+  MQTT_PASSWORD: "mqtt-secret",
+};
+
+describe("parseConfig", () => {
+  test("loads required values and defaults", () => {
+    expect(parseConfig(requiredEnv)).toEqual({
+      databaseUrl: "postgres://db",
+      mqttUrl: "mqtt://broker",
+      mqttUsername: "backend",
+      mqttPassword: "mqtt-secret",
+      environment: "development",
+      logLevel: "info",
+      port: 3000,
+    });
+  });
+
+  test("requires MQTT credentials without echoing secret values", () => {
+    expect(() =>
+      parseConfig({ ...requiredEnv, MQTT_USERNAME: undefined }),
+    ).toThrow("MQTT_USERNAME");
+    expect(() =>
+      parseConfig({ ...requiredEnv, MQTT_PASSWORD: undefined }),
+    ).toThrow("MQTT_PASSWORD");
+    let errorMessage = "";
+    try {
+      parseConfig({
+        ...requiredEnv,
+        MQTT_USERNAME: undefined,
+        MQTT_PASSWORD: "do-not-print",
+      });
+    } catch (error) {
+      errorMessage = (error as Error).message;
+    }
+    expect(errorMessage).not.toContain("do-not-print");
+  });
+
+  test("loads values from the process environment", () => {
+    const envKeys = [
+      "DATABASE_URL",
+      "MQTT_URL",
+      "MQTT_USERNAME",
+      "MQTT_PASSWORD",
+    ] as const;
+    const previous = Object.fromEntries(
+      envKeys.map((key) => [key, Bun.env[key]]),
+    );
+    Object.assign(Bun.env, {
+      DATABASE_URL: "postgres://from-env",
+      MQTT_URL: "mqtt://from-env",
+      MQTT_USERNAME: "from-env-user",
+      MQTT_PASSWORD: "from-env-password",
+    });
+    try {
+      expect(loadConfig().databaseUrl).toBe("postgres://from-env");
+    } finally {
+      for (const key of envKeys) {
+        const value = previous[key];
+        if (value === undefined) delete Bun.env[key];
+        else Bun.env[key] = value;
+      }
+    }
+  });
+
+  test("requires secure MQTT in production and rejects URL options or credentials", () => {
+    expect(
+      parseConfig({
+        ...requiredEnv,
+        MQTT_URL: "mqtts://broker",
+        NODE_ENV: "production",
+      }).mqttUrl,
+    ).toBe("mqtts://broker");
+    expect(() =>
+      parseConfig({ ...requiredEnv, NODE_ENV: "production" }),
+    ).toThrow("requires MQTT_URL to use mqtts");
+    expect(() =>
+      parseConfig({ ...requiredEnv, MQTT_URL: "mqtt://user:secret@broker" }),
+    ).toThrow("without embedded credentials");
+    expect(() =>
+      parseConfig({
+        ...requiredEnv,
+        MQTT_URL: "mqtts://broker?rejectUnauthorized=false",
+      }),
+    ).toThrow("query options are not allowed");
+
+    expect(() => parseConfig({ ...requiredEnv, NODE_ENV: "prod" })).toThrow();
+    expect(() => parseConfig({ ...requiredEnv, PORT: "70000" })).toThrow(
+      "PORT",
+    );
+  });
+});

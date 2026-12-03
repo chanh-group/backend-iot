@@ -1,0 +1,58 @@
+import { describe, expect, test } from "bun:test";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import { nodes, readings } from "../../../src/infrastructure/db/schema.ts";
+
+describe("telemetry database schema", () => {
+  test("uses the node ID primary key and defaults nodes to active", () => {
+    const config = getTableConfig(nodes);
+    expect(
+      config.columns.find((column) => column.name === "node_id")?.primary,
+    ).toBe(true);
+    expect(
+      config.columns.find((column) => column.name === "is_active")?.default,
+    ).toBe(true);
+  });
+
+  test("maps bigint reading IDs without losing integer precision", () => {
+    expect(readings.id.mapFromDriverValue("9007199254740993")).toBe(
+      9007199254740993n,
+    );
+  });
+
+  test("keeps complete readings and indexes node history newest-first", () => {
+    const config = getTableConfig(readings);
+    expect(config.columns.map((column) => column.name)).toEqual([
+      "id",
+      "node_id",
+      "temperature",
+      "humidity",
+      "gas",
+      "fan",
+      "buzzer",
+      "mode",
+      "state",
+      "sensor_ok",
+      "rssi",
+      "uptime",
+      "received_at",
+    ]);
+    expect(config.indexes).toHaveLength(1);
+    expect(config.indexes[0]?.config.name).toBe(
+      "readings_node_received_id_idx",
+    );
+    expect(config.indexes[0]?.config.columns).toMatchObject([
+      { name: "node_id", indexConfig: { order: "asc" } },
+      { name: "received_at", indexConfig: { order: "desc" } },
+      { name: "id", indexConfig: { order: "desc" } },
+    ]);
+
+    expect(config.foreignKeys).toHaveLength(1);
+    const foreignKey = config.foreignKeys[0];
+    expect(foreignKey?.onDelete).toBe("restrict");
+    expect(foreignKey?.reference()).toMatchObject({
+      columns: [{ name: "node_id" }],
+      foreignTable: nodes,
+      foreignColumns: [{ name: "node_id" }],
+    });
+  });
+});

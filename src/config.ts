@@ -1,0 +1,115 @@
+import { t, type Static } from "elysia";
+import { Value } from "@sinclair/typebox/value";
+
+const ConfigSchema = t.Object({
+  DATABASE_URL: t.String({ minLength: 1 }),
+  MQTT_URL: t.String({ minLength: 1 }),
+  MQTT_USERNAME: t.String({ minLength: 1 }),
+  MQTT_PASSWORD: t.String({ minLength: 1 }),
+  NODE_ENV: t.Optional(
+    t.Union([
+      t.Literal("development"),
+      t.Literal("production"),
+      t.Literal("test"),
+    ]),
+  ),
+  LOG_LEVEL: t.Optional(
+    t.Union([
+      t.Literal("fatal"),
+      t.Literal("error"),
+      t.Literal("warn"),
+      t.Literal("info"),
+      t.Literal("debug"),
+      t.Literal("trace"),
+      t.Literal("silent"),
+    ]),
+  ),
+  PORT: t.Optional(t.String({ pattern: "^[0-9]+$" })),
+});
+
+type Environment = Static<typeof ConfigSchema>;
+
+export interface AppConfig {
+  databaseUrl: string;
+  mqttUrl: string;
+  mqttUsername: string;
+  mqttPassword: string;
+  environment: NonNullable<Environment["NODE_ENV"]>;
+  logLevel: NonNullable<Environment["LOG_LEVEL"]>;
+  port: number;
+}
+
+export function parseConfig(
+  env: Record<string, string | undefined>,
+): AppConfig {
+  const input = {
+    DATABASE_URL: env.DATABASE_URL,
+    MQTT_URL: env.MQTT_URL,
+    MQTT_USERNAME: env.MQTT_USERNAME,
+    MQTT_PASSWORD: env.MQTT_PASSWORD,
+    NODE_ENV: env.NODE_ENV,
+    LOG_LEVEL: env.LOG_LEVEL,
+    PORT: env.PORT,
+  };
+  if (!Value.Check(ConfigSchema, input)) {
+    const missing = [
+      "DATABASE_URL",
+      "MQTT_URL",
+      "MQTT_USERNAME",
+      "MQTT_PASSWORD",
+    ].filter((key) => !env[key]);
+    throw new Error(
+      `Invalid environment configuration${missing.length ? `; required: ${missing.join(", ")}` : ""}`,
+    );
+  }
+
+  let mqttUrl: URL;
+  try {
+    mqttUrl = new URL(input.MQTT_URL);
+  } catch {
+    throw new Error(
+      "Invalid environment configuration: MQTT_URL must be a valid URL",
+    );
+  }
+  if (
+    !["mqtt:", "mqtts:"].includes(mqttUrl.protocol) ||
+    mqttUrl.username ||
+    mqttUrl.password
+  ) {
+    throw new Error(
+      "Invalid environment configuration: MQTT_URL must use mqtt/mqtts without embedded credentials",
+    );
+  }
+  if (mqttUrl.search) {
+    throw new Error(
+      "Invalid environment configuration: MQTT_URL query options are not allowed",
+    );
+  }
+  if (
+    (input.NODE_ENV ?? "development") === "production" &&
+    mqttUrl.protocol !== "mqtts:"
+  ) {
+    throw new Error(
+      "Invalid environment configuration: production requires MQTT_URL to use mqtts",
+    );
+  }
+
+  const port = Number(input.PORT ?? "3000");
+  if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
+    throw new Error("Invalid environment configuration: PORT must be 1-65535");
+  }
+
+  return {
+    databaseUrl: input.DATABASE_URL,
+    mqttUrl: mqttUrl.toString(),
+    mqttUsername: input.MQTT_USERNAME,
+    mqttPassword: input.MQTT_PASSWORD,
+    environment: input.NODE_ENV ?? "development",
+    logLevel: input.LOG_LEVEL ?? "info",
+    port,
+  };
+}
+
+export function loadConfig(): AppConfig {
+  return parseConfig(Bun.env);
+}

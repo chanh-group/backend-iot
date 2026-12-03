@@ -1,0 +1,86 @@
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: Dockerfile
+  environment: &backend-environment
+    DATABASE_URL: postgres://${POSTGRES_USER:-iot}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in a local .env or environment}@postgres:5432/${POSTGRES_DB:-iot}
+    MQTT_URL: mqtt://mosquitto:1883
+    MQTT_USERNAME: backend
+    MQTT_PASSWORD: ${MQTT_PASSWORD:?Set MQTT_PASSWORD in a local .env or environment}
+    NODE_ENV: development
+    LOG_LEVEL: ${LOG_LEVEL:-info}
+    PORT: "3000"
+  networks:
+    - backend
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-iot}
+      POSTGRES_USER: ${POSTGRES_USER:-iot}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in a local .env or environment}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  mosquitto:
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./docker/mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./docker/mosquitto/acl:/mosquitto/config/acl:ro
+      - ./docker/mosquitto/password_file:/mosquitto/config/password_file:ro
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    ports:
+      - "${MQTT_BIND_ADDRESS:-127.0.0.1}:${MQTT_PORT:-1883}:1883"
+    networks:
+      - backend
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'mosquitto_sub -h 127.0.0.1 -p 1883 -u backend -P "$$MQTT_PASSWORD" -t ''$$SYS/broker/version'' -C 1 -W 3 >/dev/null 2>&1',
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    environment:
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?Set MQTT_PASSWORD in a local .env or environment}
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["bunx", "drizzle-kit", "migrate"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  backend:
+    <<: *backend
+    ports:
+      - "${BACKEND_BIND_ADDRESS:-127.0.0.1}:${BACKEND_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      mosquitto:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+networks:
+  backend:
+    internal: true
+
+volumes:
+  postgres-data:
+  mosquitto-data:
+  mosquitto-log:
