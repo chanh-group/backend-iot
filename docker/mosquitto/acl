@@ -1,0 +1,13 @@
+user backend
+topic read $SYS/broker/version
+topic read granary/+/telemetry
+topic read granary/+/status
+topic read granary/+/event
+topic write granary/+/cmd
+topic write granary/+/config
+
+pattern write granary/%u/telemetry
+pattern write granary/%u/status
+pattern write granary/%u/event
+pattern read granary/%u/cmd
+pattern read granary/%u/config

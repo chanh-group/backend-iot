@@ -1,0 +1,277 @@
+import { EventEmitter } from "node:events";
+import { Writable } from "node:stream";
+import { describe, expect, test } from "bun:test";
+import { pino } from "pino";
+import type { MqttClient } from "mqtt";
+
+import {
+  MAX_QUEUED_TELEMETRY,
+  startTelemetryIngestion,
+  TELEMETRY_TOPIC,
+} from "../../../src/infrastructure/mqtt/telemetry-client.ts";
+import type { IngestReadingResult } from "../../../src/modules/readings/ingest-reading.ts";
+
+class FakeMqttClient extends EventEmitter {
+  subscriptions: Array<{ topic: string; options: { qos: 0 } }> = [];
+  ended = false;
+  endForce?: boolean;
+  endCallback?: () => void;
+  endCalls: Array<{ force: boolean; callback: () => void }> = [];
+  subscribeError?: Error;
+
+  subscribe(
+    topic: string,
+    options: { qos: 0 },
+    callback: (error?: Error | null) => void,
+  ) {
+    this.subscriptions.push({ topic, options });
+    callback(this.subscribeError);
+  }
+
+  end(force: boolean, _options: object, callback: () => void) {
+    this.ended = true;
+    this.endForce = force;
+    this.endCallback = callback;
+    this.endCalls.push({ force, callback });
+  }
+
+  emitMessage(topic: string, payload = Buffer.from("{}")) {
+    this.emit("message", topic, payload);
+  }
+
+  asMqttClient() {
+    return this as unknown as MqttClient;
+  }
+}
+
+function createLogger() {
+  const lines: string[] = [];
+  const stream = new Writable({
+    write(chunk, _encoding, callback) {
+      lines.push(chunk.toString());
+      callback();
+    },
+  });
+  return { logger: pino({ level: "trace" }, stream), lines };
+}
+
+const saved: IngestReadingResult = { status: "saved", receivedAt: new Date(0) };
+const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+describe("MQTT telemetry ingestion", () => {
+  test("subscribes on connect and reconnect and reports connection events", () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.emit("connect");
+    client.emit("reconnect");
+    client.emit("connect");
+    expect(client.subscriptions).toEqual([
+      { topic: TELEMETRY_TOPIC, options: { qos: 0 } },
+      { topic: TELEMETRY_TOPIC, options: { qos: 0 } },
+    ]);
+    expect(lines.join("")).toContain("mqtt.reconnecting");
+  });
+
+  test("reports subscribe and broker errors without logging secret-bearing error text", () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    client.subscribeError = new Error("mqtt://user:password@broker");
+    startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.emit("connect");
+    client.emit("error", new Error("mqtt://user:password@broker"));
+    const output = lines.join("");
+    expect(output).toContain("mqtt.subscribe_failed");
+    expect(output).toContain("mqtt.connection_error");
+    expect(output).not.toContain("password");
+  });
+
+  test("ingests matching telemetry and ignores other topics", async () => {
+    const client = new FakeMqttClient();
+    const { logger } = createLogger();
+    const received: string[] = [];
+    startTelemetryIngestion(
+      client.asMqttClient(),
+      async (topic) => {
+        received.push(topic);
+        return saved;
+      },
+      logger,
+    );
+    client.emitMessage("granary/a/status");
+    client.emitMessage("granary/a/telemetry");
+    await tick();
+    expect(received).toEqual(["granary/a/telemetry"]);
+  });
+
+  test("logs rejected telemetry and inactive-node outcomes", async () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    let calls = 0;
+    startTelemetryIngestion(
+      client.asMqttClient(),
+      async () =>
+        ++calls === 1
+          ? { status: "rejected", reason: "invalid_telemetry" }
+          : { status: "ignored", reason: "unknown_or_inactive_node" },
+      logger,
+    );
+    client.emitMessage("granary/a/telemetry");
+    client.emitMessage("granary/a/telemetry");
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(lines.join(" ")).toContain("mqtt.telemetry.rejected");
+    expect(lines.join(" ")).toContain("mqtt.telemetry.ignored");
+  });
+
+  test("bounds the waiting queue, logs the number dropped and drains accepted work on stop", async () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let ingested = 0;
+    const adapter = startTelemetryIngestion(
+      client.asMqttClient(),
+      async () => {
+        ingested++;
+        if (ingested === 1) await gate;
+        return saved;
+      },
+      logger,
+    );
+    client.emitMessage("granary/a/telemetry");
+    for (let i = 0; i < MAX_QUEUED_TELEMETRY + 2; i++)
+      client.emitMessage("granary/a/telemetry");
+    expect(lines.join("")).toContain("mqtt.telemetry.queue_full");
+    const stopping = adapter.stop();
+    release();
+    await tick();
+    client.endCallback?.();
+    await stopping;
+    expect(ingested).toBe(MAX_QUEUED_TELEMETRY + 1);
+    const dropEvents = lines
+      .map((line) => JSON.parse(line))
+      .filter(
+        (line) =>
+          line.event === "mqtt.telemetry.queue_full" ||
+          line.event === "mqtt.telemetry.dropped",
+      );
+    expect(
+      dropEvents.reduce((total, event) => total + event.droppedCount, 0),
+    ).toBe(2);
+    expect(client.ended).toBe(true);
+    expect(client.listenerCount("error")).toBe(0);
+  });
+
+  test("preserves the MQTT receive timestamp while a message waits in the queue", async () => {
+    const client = new FakeMqttClient();
+    const { logger } = createLogger();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const receiveWindows: Array<[number, number]> = [];
+    const receivedAt: Date[] = [];
+    let calls = 0;
+    startTelemetryIngestion(
+      client.asMqttClient(),
+      async (_topic, _payload, timestamp) => {
+        receivedAt.push(timestamp);
+        calls++;
+        if (calls === 1) await gate;
+        return saved;
+      },
+      logger,
+    );
+    client.emitMessage("granary/a/telemetry");
+    const before = Date.now();
+    client.emitMessage("granary/a/telemetry");
+    const after = Date.now();
+    receiveWindows.push([before, after]);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    release();
+    await tick();
+    expect(receivedAt).toHaveLength(2);
+    expect(receivedAt[1]!.getTime()).toBeGreaterThanOrEqual(
+      receiveWindows[0]![0],
+    );
+    expect(receivedAt[1]!.getTime()).toBeLessThanOrEqual(receiveWindows[0]![1]);
+  });
+
+  test("forces MQTT shutdown after the drain timeout and logs the timeout", async () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    const adapter = startTelemetryIngestion(
+      client.asMqttClient(),
+      () => new Promise(() => {}),
+      logger,
+      5,
+    );
+    client.emitMessage("granary/a/telemetry");
+    const stopping = adapter.stop();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(client.endForce).toBe(true);
+    expect(lines.join("")).toContain("mqtt.shutdown.drain_timeout");
+    client.endCallback?.();
+    await stopping;
+  });
+
+  test("forces close after end timeout and retains the error listener until forced close", async () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    const adapter = startTelemetryIngestion(
+      client.asMqttClient(),
+      async () => saved,
+      logger,
+      5,
+    );
+    const stopping = adapter.stop();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(lines.join(" ")).toContain("mqtt.shutdown.end_timeout");
+    expect(client.endCalls.map((call) => call.force)).toEqual([false, true]);
+    expect(client.listenerCount("error")).toBe(1);
+    client.endCalls[1]!.callback();
+    await stopping;
+    expect(client.listenerCount("error")).toBe(0);
+  });
+
+  test("keeps the error listener until client.end completes and ignores messages after stop", async () => {
+    const client = new FakeMqttClient();
+    const { logger } = createLogger();
+    let ingested = 0;
+    const adapter = startTelemetryIngestion(
+      client.asMqttClient(),
+      async () => {
+        ingested++;
+        return saved;
+      },
+      logger,
+    );
+    const stopping = adapter.stop();
+    expect(client.listenerCount("error")).toBe(1);
+    expect(client.listenerCount("message")).toBe(0);
+    client.emitMessage("granary/a/telemetry");
+    client.emit("error", new Error("secret"));
+    client.endCallback?.();
+    await stopping;
+    expect(ingested).toBe(0);
+    expect(client.listenerCount("error")).toBe(0);
+  });
+
+  test("catches ingestion failure and logs no thrown message", async () => {
+    const client = new FakeMqttClient();
+    const { logger, lines } = createLogger();
+    startTelemetryIngestion(
+      client.asMqttClient(),
+      async () => {
+        throw new Error("password=secret");
+      },
+      logger,
+    );
+    client.emitMessage("granary/a/telemetry");
+    await tick();
+    expect(lines.join("")).toContain("mqtt.telemetry.ingest_failed");
+    expect(lines.join("")).not.toContain("secret");
+  });
+});
