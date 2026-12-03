@@ -1,0 +1,1 @@
+ALTER TABLE "admin_users" ADD CONSTRAINT "admin_users_singleton_check" CHECK ("admin_users"."singleton" = true);

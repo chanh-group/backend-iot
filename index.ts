@@ -4,14 +4,15 @@ import { connectTelemetryMqtt } from "./src/infrastructure/mqtt/telemetry-client
 import { createLogger } from "./src/infrastructure/logging/logger.ts";
 import { loadConfig } from "./src/config.ts";
 import { createIngestReading } from "./src/modules/readings/ingest-reading.ts";
-import { app } from "./src/app.ts";
+import { createApp } from "./src/app.ts";
+import { createAuthServiceForDatabase } from "./src/modules/auth/service.ts";
 
 async function start() {
   const config = loadConfig();
   const logger = createLogger(config);
   const database = createDbClient(config.databaseUrl);
   let mqtt: ReturnType<typeof connectTelemetryMqtt> | undefined;
-  let server: ReturnType<typeof app.listen> | undefined;
+  let server: ReturnType<ReturnType<typeof createApp>["listen"]> | undefined;
   let stopping: Promise<void> | undefined;
 
   const close = async (signal: string) => {
@@ -53,9 +54,16 @@ async function start() {
     const [schema] = await database.client`
       SELECT
         to_regclass('public.nodes') IS NOT NULL AS nodes_ready,
-        to_regclass('public.readings') IS NOT NULL AS readings_ready
+        to_regclass('public.readings') IS NOT NULL AS readings_ready,
+        to_regclass('public.admin_users') IS NOT NULL AS auth_users_ready,
+        to_regclass('public.admin_sessions') IS NOT NULL AS auth_sessions_ready
     `;
-    if (!schema?.nodes_ready || !schema.readings_ready) {
+    if (
+      !schema?.nodes_ready ||
+      !schema.readings_ready ||
+      !schema.auth_users_ready ||
+      !schema.auth_sessions_ready
+    ) {
       throw new Error(
         "Database schema is not ready; apply Drizzle migrations before startup",
       );
@@ -68,7 +76,12 @@ async function start() {
       password: config.mqttPassword,
       log: () => {},
     });
-    server = app.listen(config.port);
+    const auth = createAuthServiceForDatabase(database.db);
+    server = createApp(
+      auth,
+      config.authOrigin,
+      config.environment === "production",
+    ).listen(config.port);
     logger.info(
       { event: "service.started", port: config.port },
       "Backend started",

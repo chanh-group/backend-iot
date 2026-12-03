@@ -17,6 +17,7 @@ override.
 ```bash
 export DATABASE_URL='<secret PostgreSQL connection URL>'
 export MQTT_URL='mqtt://localhost:1883' # use mqtts://broker:8883 in production
+export AUTH_ORIGIN='http://localhost:3000' # exact browser origin; use HTTPS in production
 read -rp 'MQTT username: ' MQTT_USERNAME; export MQTT_USERNAME
 read -rsp 'MQTT password: ' MQTT_PASSWORD; printf '\n'; export MQTT_PASSWORD
 ```
@@ -29,8 +30,18 @@ bun run index.ts
 ```
 
 The migration command uses `DATABASE_URL` from the environment. Startup checks
-that the required `nodes` and `readings` tables exist before it connects MQTT,
+that the required `nodes`, `readings`, and auth tables exist before it connects MQTT,
 so an unavailable database or unapplied schema fails startup without subscribing.
+
+Set `AUTH_ORIGIN` to the exact browser origin (scheme, host, and optional port), for example `http://localhost:3000` in local development or `https://iot.example` in production. The backend rejects missing/foreign/`null` Origin values and non-JSON auth mutations. Only same-origin browser clients are supported; native Android auth is not supported. Do not put the backend behind a publicly reachable proxy unless the proxy/backend network boundary is restricted; login rate limiting uses the direct peer IP and deliberately ignores `X-Forwarded-For`.
+
+Bootstrap the one admin interactively after migration. Password input is read from a TTY in no-echo mode; printable ASCII input only; non-interactive use is refused:
+
+```bash
+bun run bootstrap-admin
+```
+
+The command requires `DATABASE_URL`, takes a PostgreSQL advisory transaction lock, refuses an existing admin, and the database singleton constraint independently prevents a second admin. Do not pass secrets in command arguments or use environment variables for the password. Admin bootstrap does not run over HTTP.
 
 Register a node explicitly after migration. The example supplies only the node
 ID; `psql` prompts for the database password:

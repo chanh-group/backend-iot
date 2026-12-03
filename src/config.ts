@@ -25,6 +25,7 @@ const ConfigSchema = t.Object({
     ]),
   ),
   PORT: t.Optional(t.String({ pattern: "^[0-9]+$" })),
+  AUTH_ORIGIN: t.String({ minLength: 1 }),
 });
 
 type Environment = Static<typeof ConfigSchema>;
@@ -37,6 +38,7 @@ export interface AppConfig {
   environment: NonNullable<Environment["NODE_ENV"]>;
   logLevel: NonNullable<Environment["LOG_LEVEL"]>;
   port: number;
+  authOrigin: string;
 }
 
 export function parseConfig(
@@ -50,6 +52,7 @@ export function parseConfig(
     NODE_ENV: env.NODE_ENV,
     LOG_LEVEL: env.LOG_LEVEL,
     PORT: env.PORT,
+    AUTH_ORIGIN: env.AUTH_ORIGIN,
   };
   if (!Value.Check(ConfigSchema, input)) {
     const missing = [
@@ -57,6 +60,7 @@ export function parseConfig(
       "MQTT_URL",
       "MQTT_USERNAME",
       "MQTT_PASSWORD",
+      "AUTH_ORIGIN",
     ].filter((key) => !env[key]);
     throw new Error(
       `Invalid environment configuration${missing.length ? `; required: ${missing.join(", ")}` : ""}`,
@@ -94,6 +98,40 @@ export function parseConfig(
     );
   }
 
+  let authOrigin: URL;
+  try {
+    authOrigin = new URL(input.AUTH_ORIGIN);
+  } catch {
+    throw new Error(
+      "Invalid environment configuration: AUTH_ORIGIN must be an origin URL",
+    );
+  }
+  if (
+    authOrigin.origin !== input.AUTH_ORIGIN ||
+    authOrigin.username ||
+    authOrigin.password ||
+    authOrigin.pathname !== "/" ||
+    authOrigin.search ||
+    authOrigin.hash
+  ) {
+    throw new Error(
+      "Invalid environment configuration: AUTH_ORIGIN must contain only scheme, host, and port",
+    );
+  }
+  const environment = input.NODE_ENV ?? "development";
+  const localOrigin =
+    authOrigin.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(authOrigin.hostname);
+  if (
+    (environment === "production" && authOrigin.protocol !== "https:") ||
+    (authOrigin.protocol !== "https:" &&
+      !(environment !== "production" && localOrigin))
+  ) {
+    throw new Error(
+      "Invalid environment configuration: AUTH_ORIGIN must use HTTPS except for development localhost",
+    );
+  }
+
   const port = Number(input.PORT ?? "3000");
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
     throw new Error("Invalid environment configuration: PORT must be 1-65535");
@@ -104,9 +142,10 @@ export function parseConfig(
     mqttUrl: mqttUrl.toString(),
     mqttUsername: input.MQTT_USERNAME,
     mqttPassword: input.MQTT_PASSWORD,
-    environment: input.NODE_ENV ?? "development",
+    environment,
     logLevel: input.LOG_LEVEL ?? "info",
     port,
+    authOrigin: authOrigin.origin,
   };
 }
 

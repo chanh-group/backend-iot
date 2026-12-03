@@ -8,6 +8,27 @@
       "when": 1796270815115,
       "tag": "0000_big_wrecking_crew",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796276255445,
+      "tag": "0001_admin_auth",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796276306105,
+      "tag": "0002_single_admin_constraint",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796276349102,
+      "tag": "0003_singleton_check",
+      "breakpoints": true
     }
   ]
 }

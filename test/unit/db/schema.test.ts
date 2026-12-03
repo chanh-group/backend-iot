@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { getTableConfig } from "drizzle-orm/pg-core";
-import { nodes, readings } from "../../../src/infrastructure/db/schema.ts";
+import {
+  adminSessions,
+  adminUsers,
+  nodes,
+  readings,
+} from "../../../src/infrastructure/db/schema.ts";
 
 describe("telemetry database schema", () => {
   test("uses the node ID primary key and defaults nodes to active", () => {
@@ -11,6 +16,26 @@ describe("telemetry database schema", () => {
     expect(
       config.columns.find((column) => column.name === "is_active")?.default,
     ).toBe(true);
+  });
+
+  test("enforces a single admin and hashed, expiring sessions", () => {
+    const users = getTableConfig(adminUsers);
+    expect(
+      users.columns.find((column) => column.name === "singleton")?.default,
+    ).toBe(true);
+    expect(users.checks).toHaveLength(1);
+    expect(users.indexes).toHaveLength(0);
+
+    const sessions = getTableConfig(adminSessions);
+    expect(sessions.columns.map((column) => column.name)).toEqual([
+      "id",
+      "user_id",
+      "token_hash",
+      "expires_at",
+      "created_at",
+    ]);
+    expect(sessions.indexes[0]?.config.name).toBe("admin_sessions_expiry_idx");
+    expect(sessions.foreignKeys[0]?.reference().foreignTable).toBe(adminUsers);
   });
 
   test("maps bigint reading IDs without losing integer precision", () => {

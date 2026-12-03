@@ -6,6 +6,7 @@ const requiredEnv = {
   MQTT_URL: "mqtt://broker",
   MQTT_USERNAME: "backend",
   MQTT_PASSWORD: "mqtt-secret",
+  AUTH_ORIGIN: "http://localhost:3000",
 };
 
 describe("parseConfig", () => {
@@ -18,6 +19,7 @@ describe("parseConfig", () => {
       environment: "development",
       logLevel: "info",
       port: 3000,
+      authOrigin: "http://localhost:3000",
     });
   });
 
@@ -47,6 +49,7 @@ describe("parseConfig", () => {
       "MQTT_URL",
       "MQTT_USERNAME",
       "MQTT_PASSWORD",
+      "AUTH_ORIGIN",
     ] as const;
     const previous = Object.fromEntries(
       envKeys.map((key) => [key, Bun.env[key]]),
@@ -56,6 +59,7 @@ describe("parseConfig", () => {
       MQTT_URL: "mqtt://from-env",
       MQTT_USERNAME: "from-env-user",
       MQTT_PASSWORD: "from-env-password",
+      AUTH_ORIGIN: "http://localhost:3000",
     });
     try {
       expect(loadConfig().databaseUrl).toBe("postgres://from-env");
@@ -74,6 +78,7 @@ describe("parseConfig", () => {
         ...requiredEnv,
         MQTT_URL: "mqtts://broker",
         NODE_ENV: "production",
+        AUTH_ORIGIN: "https://iot.example",
       }).mqttUrl,
     ).toBe("mqtts://broker");
     expect(() =>
@@ -90,6 +95,20 @@ describe("parseConfig", () => {
     ).toThrow("query options are not allowed");
 
     expect(() => parseConfig({ ...requiredEnv, NODE_ENV: "prod" })).toThrow();
+    expect(() =>
+      parseConfig({ ...requiredEnv, AUTH_ORIGIN: undefined }),
+    ).toThrow("AUTH_ORIGIN");
+    expect(() =>
+      parseConfig({ ...requiredEnv, AUTH_ORIGIN: "https://iot.example/path" }),
+    ).toThrow("AUTH_ORIGIN");
+    expect(() =>
+      parseConfig({
+        ...requiredEnv,
+        NODE_ENV: "production",
+        MQTT_URL: "mqtts://broker",
+        AUTH_ORIGIN: "http://iot.example",
+      }),
+    ).toThrow("HTTPS");
     expect(() => parseConfig({ ...requiredEnv, PORT: "70000" })).toThrow(
       "PORT",
     );
