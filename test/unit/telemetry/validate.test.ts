@@ -63,13 +63,27 @@ describe("validateTelemetry", () => {
     ).toEqual({ ok: false, error: "invalid_telemetry" });
   });
 
-  test("enforces payload byte limit", () => {
+  test("enforces payload byte limit at the boundary", () => {
+    const atLimit = new Uint8Array(MAX_TELEMETRY_PAYLOAD_BYTES);
+    expect(validateTelemetry("granary/kho_A_01/telemetry", atLimit)).toEqual({
+      ok: false,
+      error: "invalid_json",
+    });
     expect(
       validateTelemetry(
         "granary/kho_A_01/telemetry",
         new Uint8Array(MAX_TELEMETRY_PAYLOAD_BYTES + 1),
       ),
     ).toEqual({ ok: false, error: "payload_too_large" });
+  });
+
+  test("rejects malformed UTF-8 strictly", () => {
+    expect(
+      validateTelemetry(
+        "granary/kho_A_01/telemetry",
+        new Uint8Array([0xc3, 0x28]),
+      ),
+    ).toEqual({ ok: false, error: "invalid_json" });
   });
 
   test("returns only validated telemetry fields", () => {
@@ -95,6 +109,7 @@ describe("validateTelemetry", () => {
       { ...sample, fan: 2 },
       { ...sample, buzzer: -1 },
       { ...sample, mode: "  " },
+      { ...sample, state: "\t\n" },
       { ...sample, state: "" },
       { ...sample, sensor_ok: 1 },
       { ...sample, rssi: "-61" },
