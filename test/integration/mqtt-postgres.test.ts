@@ -9,36 +9,16 @@ import { createTelemetryStore } from "../../src/infrastructure/db/telemetry-stor
 import { startTelemetryIngestion } from "../../src/infrastructure/mqtt/telemetry-client.ts";
 import { createLogger } from "../../src/infrastructure/logging/logger.ts";
 import { createIngestReading } from "../../src/modules/readings/ingest-reading.ts";
+import { requireDataAndMqttTestConfig } from "./require-isolated-config.ts";
 
-const databaseUrl = Bun.env.TEST_DATABASE_URL;
-const mqttUrl = Bun.env.TEST_MQTT_URL;
-const backendUsername = Bun.env.TEST_MQTT_USERNAME;
-const backendPassword = Bun.env.TEST_MQTT_PASSWORD;
-const activeNode = Bun.env.TEST_NODE_ID;
-const nodePassword = Bun.env.TEST_NODE_PASSWORD;
-if (
-  !databaseUrl ||
-  !mqttUrl ||
-  !backendUsername ||
-  !backendPassword ||
-  !activeNode ||
-  !nodePassword ||
-  Bun.env.TEST_DATABASE_ISOLATED !== "true" ||
-  Bun.env.TEST_DATABASE_MIGRATED !== "true"
-) {
-  throw new Error(
-    "Integration test requires TEST_DATABASE_URL, TEST_MQTT_URL, TEST_MQTT_USERNAME, TEST_MQTT_PASSWORD, TEST_NODE_ID, TEST_NODE_PASSWORD, TEST_DATABASE_ISOLATED=true, and TEST_DATABASE_MIGRATED=true; provision isolated services and apply migrations separately",
-  );
-}
-
-const databaseName = new URL(databaseUrl).pathname.slice(1);
-if (!databaseName.endsWith("_test")) {
-  throw new Error(
-    "Refusing integration test: TEST_DATABASE_URL database must end in _test",
-  );
-}
-
-const nodeId = activeNode;
+const {
+  databaseUrl,
+  mqttUrl,
+  backendUsername,
+  backendPassword,
+  nodeId,
+  nodePassword,
+} = requireDataAndMqttTestConfig();
 const dbClient = createDbClient(databaseUrl);
 const store = createTelemetryStore(dbClient.db);
 const ingestionClient = connect(mqttUrl, {
@@ -193,12 +173,12 @@ describe("MQTT telemetry to PostgreSQL", () => {
     try {
       await dbClient.db
         .delete(readings)
-        .where(inArray(readings.nodeId, [activeNode, inactiveNode]));
+        .where(inArray(readings.nodeId, [nodeId, inactiveNode]));
     } catch {}
     try {
       await dbClient.db
         .delete(nodes)
-        .where(inArray(nodes.nodeId, [activeNode, inactiveNode]));
+        .where(inArray(nodes.nodeId, [nodeId, inactiveNode]));
     } catch {}
     try {
       await dbClient.client.end();
@@ -211,7 +191,7 @@ describe("MQTT telemetry to PostgreSQL", () => {
     await waitForReadings(1);
 
     for (const nodeId of [unknownNode, inactiveNode]) {
-      await expect(
+      expect(
         ingest(
           `granary/${nodeId}/telemetry`,
           Buffer.from(payload(nodeId)),

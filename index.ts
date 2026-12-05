@@ -85,6 +85,7 @@ async function start() {
       nodes,
       config.authOrigin,
       config.environment === "production",
+      logger,
     ).listen(config.port);
     logger.info(
       { event: "service.started", port: config.port },

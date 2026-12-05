@@ -3,14 +3,14 @@ export type ReadingCursor = { receivedAt: string; id: bigint };
 const cursorTimestampPattern =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{6})Z$/;
 
-export const isUtcIsoDateTime = (value: string): boolean => {
+export const parseUtcIsoDateTime = (value: string): Date | null => {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(value))
-    return false;
+    return null;
   const date = new Date(value);
-  return (
-    !Number.isNaN(date.getTime()) &&
+  return !Number.isNaN(date.getTime()) &&
     date.toISOString().slice(0, 19) === value.slice(0, 19)
-  );
+    ? date
+    : null;
 };
 
 const isValidCursorTimestamp = (value: string): boolean => {

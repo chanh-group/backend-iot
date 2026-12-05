@@ -91,20 +91,61 @@ bun run fmt --check
 bun run lint
 ```
 
-Run PostgreSQL auth integration tests separately against a migrated, isolated
-`*_test` database. The isolated flag is an explicit safety confirmation; the test
-also refuses database names without the `_test` suffix:
+Integration suites are separate from unit tests and fail immediately when their
+required configuration is absent; they never skip as a successful run. Use only
+throwaway local PostgreSQL databases ending in `_test` and a local-only MQTT
+broker dedicated to tests. Do not point integration tests at production, shared,
+remote, or valuable services. Provision services and credentials yourself; the
+tests do not start, migrate, or clean up services. Apply migrations explicitly
+with a test-only `DATABASE_URL` before running suites.
+
+Auth integration:
 
 ```bash
-export DATABASE_URL='postgres://<user>:<password>@localhost:5432/<database>_test'
-export AUTH_TEST_DATABASE_URL="$DATABASE_URL"
+export AUTH_TEST_DATABASE_URL='postgres://<user>:<password>@localhost:5432/<database>_test'
 export AUTH_TEST_DATABASE_ISOLATED=true
-bunx drizzle-kit migrate
+export AUTH_TEST_DATABASE_MIGRATED=true
 bun run test:integration:auth
 ```
 
-This integration script uses its own Bun config without coverage. `bun run test`
-continues to run unit tests with the 86% line and function coverage thresholds.
+Node repository integration requires only the isolated, migrated test database:
+
+```bash
+export TEST_DATABASE_URL='postgres://<user>:<password>@localhost:5432/<database>_test'
+export TEST_DATABASE_ISOLATED=true
+export TEST_DATABASE_MIGRATED=true
+bun run test:integration:nodes
+```
+
+MQTT-to-PostgreSQL integration additionally requires a loopback test broker,
+backend and node credentials, and a dedicated registered test node ID beginning
+with `integration-`. Configure broker ACLs for that test account before running;
+the test inserts and then deletes that node and its readings in the test database.
+It does not clear broker state or use real node IDs:
+
+```bash
+export TEST_MQTT_URL='mqtt://localhost:1883'
+export TEST_MQTT_USERNAME='<test-backend-user>'
+read -rsp 'Test backend MQTT password: ' TEST_MQTT_PASSWORD; printf '\n'; export TEST_MQTT_PASSWORD
+export TEST_NODE_ID='integration-local'
+read -rsp 'Test node MQTT password: ' TEST_NODE_PASSWORD; printf '\n'; export TEST_NODE_PASSWORD
+export TEST_MQTT_ISOLATED=true
+bun run test:integration:mqtt
+```
+
+Supply those values through a local secret manager or prompt; do not commit them
+or put real credentials in shell history. Database passwords should likewise be
+provided using a secure local mechanism. The MQTT integration suite also requires
+the `TEST_DATABASE_*` values above. All data/MQTT suites reject non-loopback
+service URLs, and the MQTT suite refuses node IDs without the dedicated prefix.
+
+Bun 1.4.5 coverage excludes source files not imported by the unit suite. The
+configured 86% line/function thresholds honestly apply to files in Bun's measured
+profile, not unimported files. `bun run test` additionally prints each source file
+missing from that profile via `coverage/lcov.info`; it does not import application
+entrypoints merely to inflate coverage. `bun run coverage:inventory` can rerun
+that report after coverage has been generated. Integration scripts use a separate
+Bun config without coverage.
 
 This project was created using `bun init` in Bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
 
