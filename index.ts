@@ -8,6 +8,8 @@ import { createApp } from "./src/app.ts";
 import { createAuthServiceForDatabase } from "./src/modules/auth/service.ts";
 import { PgNodesRepository } from "./src/modules/nodes/pg.ts";
 import { NodesService } from "./src/modules/nodes/service.ts";
+import { AlertsService } from "./src/modules/alerts/service.ts";
+import { PgAlertsRepository } from "./src/modules/alerts/pg.ts";
 
 const start = async () => {
   const config = loadConfig(),
@@ -84,13 +86,15 @@ const start = async () => {
     });
     // oxlint-disable-next-line one-var -- Auth and node services are separate startup dependencies.
     const auth = createAuthServiceForDatabase(database.db),
-      nodes = new NodesService(new PgNodesRepository(database.db));
+      nodes = new NodesService(new PgNodesRepository(database.db)),
+      alerts = new AlertsService(new PgAlertsRepository(database.db));
     server = createApp(
       auth,
       nodes,
       config.authOrigin,
       config.environment === "production",
       logger,
+      alerts,
     ).listen(config.port);
     logger.info({ event: "service.started", port: config.port }, "Backend started");
     process.once("SIGINT", () => void shutdown("SIGINT"));

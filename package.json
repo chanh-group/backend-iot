@@ -6,6 +6,7 @@
   "scripts": {
     "test": "bun test test/unit --coverage && bun run coverage:inventory",
     "coverage:inventory": "bun run scripts/coverage-inventory.ts",
+    "test:integration:alerts": "bun --config=test/integration/bunfig.toml test test/integration/alerts-postgres.test.ts",
     "test:integration:auth": "bun --config=test/integration/bunfig.toml test test/integration/auth-postgres.test.ts",
     "test:integration:nodes": "bun --config=test/integration/bunfig.toml test test/integration/nodes-postgres.test.ts",
     "test:integration:mqtt": "bun --config=test/integration/bunfig.toml test test/integration/mqtt-postgres.test.ts",
