@@ -10,22 +10,17 @@ import {
 describe("telemetry database schema", () => {
   test("uses the node ID primary key and defaults nodes to active", () => {
     const config = getTableConfig(nodes);
-    expect(
-      config.columns.find((column) => column.name === "node_id")?.primary,
-    ).toBe(true);
-    expect(
-      config.columns.find((column) => column.name === "is_active")?.default,
-    ).toBe(true);
+    expect(config.columns.find((column) => column.name === "node_id")?.primary).toBe(true);
+    expect(config.columns.find((column) => column.name === "is_active")?.default).toBe(true);
   });
 
   test("enforces a single admin and hashed, expiring sessions", () => {
     const users = getTableConfig(adminUsers);
-    expect(
-      users.columns.find((column) => column.name === "singleton")?.default,
-    ).toBe(true);
+    expect(users.columns.find((column) => column.name === "singleton")?.default).toBe(true);
     expect(users.checks).toHaveLength(1);
     expect(users.indexes).toHaveLength(0);
 
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const sessions = getTableConfig(adminSessions);
     expect(sessions.columns.map((column) => column.name)).toEqual([
       "id",
@@ -39,9 +34,7 @@ describe("telemetry database schema", () => {
   });
 
   test("maps bigint reading IDs without losing integer precision", () => {
-    expect(readings.id.mapFromDriverValue("9007199254740993")).toBe(
-      9007199254740993n,
-    );
+    expect(readings.id.mapFromDriverValue("9007199254740993")).toBe(9007199254740993n);
   });
 
   test("keeps complete readings and indexes node history newest-first", () => {
@@ -62,9 +55,7 @@ describe("telemetry database schema", () => {
       "received_at",
     ]);
     expect(config.indexes).toHaveLength(1);
-    expect(config.indexes[0]?.config.name).toBe(
-      "readings_node_received_id_idx",
-    );
+    expect(config.indexes[0]?.config.name).toBe("readings_node_received_id_idx");
     expect(config.indexes[0]?.config.columns).toMatchObject([
       { name: "node_id", indexConfig: { order: "asc" } },
       { name: "received_at", indexConfig: { order: "desc" } },
@@ -72,6 +63,7 @@ describe("telemetry database schema", () => {
     ]);
 
     expect(config.foreignKeys).toHaveLength(1);
+    // oxlint-disable-next-line one-var, prefer-destructuring -- Separate declarations preserve test setup/act/assert phases. Explicit indexing clarifies the selected result position.
     const foreignKey = config.foreignKeys[0];
     expect(foreignKey?.onDelete).toBe("restrict");
     expect(foreignKey?.reference()).toMatchObject({

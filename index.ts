@@ -9,77 +9,82 @@ import { createAuthServiceForDatabase } from "./src/modules/auth/service.ts";
 import { PgNodesRepository } from "./src/modules/nodes/pg.ts";
 import { NodesService } from "./src/modules/nodes/service.ts";
 
-async function start() {
-  const config = loadConfig();
-  const logger = createLogger(config);
-  const database = createDbClient(config.databaseUrl);
-  let mqtt: ReturnType<typeof connectTelemetryMqtt> | undefined;
-  let server: ReturnType<ReturnType<typeof createApp>["listen"]> | undefined;
-  let stopping: Promise<void> | undefined;
+const start = async () => {
+  const config = loadConfig(),
+    logger = createLogger(config),
+    database = createDbClient(config.databaseUrl);
+  let mqtt: ReturnType<typeof connectTelemetryMqtt> | undefined,
+    server: ReturnType<ReturnType<typeof createApp>["listen"]> | undefined,
+    stopping: Promise<void> | undefined;
 
+  // oxlint-disable-next-line one-var -- Shutdown closure is initialized after resource state and captures it.
   const close = async (signal: string) => {
-    let failed = false;
-    try {
-      logger.info({ event: "service.stopping", signal }, "Backend stopping");
-    } catch {
-      failed = true;
-    }
-    for (const closeResource of [
-      () => server?.stop(true),
-      () => mqtt?.stop(),
-      () => database.client.end(),
-      () => new Promise<void>((resolve) => logger.flush(() => resolve())),
-    ]) {
+      let failed = false;
       try {
-        await closeResource();
+        logger.info({ event: "service.stopping", signal }, "Backend stopping");
       } catch {
         failed = true;
+      }
+      for (const closeResource of [
+        () => server?.stop(true),
+        () => mqtt?.stop(),
+        () => database.client.end(),
+        () => new Promise<void>((resolve) => logger.flush(() => resolve())),
+      ]) {
         try {
-          logger.error(
-            { event: "service.resource_close_failed" },
-            "Resource shutdown failed",
-          );
+          // Resources must close in order so dependents stop before their dependencies.
+          // oxlint-disable-next-line no-await-in-loop
+          await closeResource();
         } catch {
-          // Continue closing later resources even if the logger is unavailable.
+          failed = true;
+          try {
+            logger.error({ event: "service.resource_close_failed" }, "Resource shutdown failed");
+          } catch {
+            // Continue closing later resources even if the logger is unavailable.
+          }
         }
       }
-    }
-    if (failed) process.exitCode = 1;
-  };
-
-  const shutdown = (signal: string) => {
-    if (!stopping) stopping = close(signal);
-    return stopping;
-  };
+      if (failed) {
+        process.exitCode = 1;
+      }
+    },
+    shutdown = (signal: string) => {
+      if (!stopping) {
+        stopping = close(signal);
+      }
+      return stopping;
+    };
 
   try {
     const [schema] = await database.client`
       SELECT
         to_regclass('public.nodes') IS NOT NULL AS nodes_ready,
         to_regclass('public.readings') IS NOT NULL AS readings_ready,
+        to_regclass('public.alerts') IS NOT NULL AS alerts_ready,
         to_regclass('public.admin_users') IS NOT NULL AS auth_users_ready,
         to_regclass('public.admin_sessions') IS NOT NULL AS auth_sessions_ready
     `;
     if (
       !schema?.nodes_ready ||
       !schema.readings_ready ||
+      !schema.alerts_ready ||
       !schema.auth_users_ready ||
       !schema.auth_sessions_ready
     ) {
-      throw new Error(
-        "Database schema is not ready; apply Drizzle migrations before startup",
-      );
+      throw new Error("Database schema is not ready; apply Drizzle migrations before startup");
     }
 
-    const store = createTelemetryStore(database.db);
-    const ingestReading = createIngestReading(store);
+    // oxlint-disable-next-line one-var -- These dependent services are initialized in startup order.
+    const store = createTelemetryStore(database.db),
+      ingestReading = createIngestReading(store);
     mqtt = connectTelemetryMqtt(config.mqttUrl, ingestReading, logger, {
       username: config.mqttUsername,
       password: config.mqttPassword,
       log: () => {},
     });
-    const auth = createAuthServiceForDatabase(database.db);
-    const nodes = new NodesService(new PgNodesRepository(database.db));
+    // oxlint-disable-next-line one-var -- Auth and node services are separate startup dependencies.
+    const auth = createAuthServiceForDatabase(database.db),
+      nodes = new NodesService(new PgNodesRepository(database.db));
     server = createApp(
       auth,
       nodes,
@@ -87,10 +92,7 @@ async function start() {
       config.environment === "production",
       logger,
     ).listen(config.port);
-    logger.info(
-      { event: "service.started", port: config.port },
-      "Backend started",
-    );
+    logger.info({ event: "service.started", port: config.port }, "Backend started");
     process.once("SIGINT", () => void shutdown("SIGINT"));
     process.once("SIGTERM", () => void shutdown("SIGTERM"));
   } catch {
@@ -102,6 +104,6 @@ async function start() {
     await shutdown("startup_failure");
     process.exitCode = 1;
   }
-}
+};
 
 void start();

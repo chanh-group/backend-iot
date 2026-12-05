@@ -1,5 +1,5 @@
 import { and, desc, eq, getTableColumns, gte, lt, sql } from "drizzle-orm";
-import { createDbClient } from "../../infrastructure/db/client.ts";
+import type { createDbClient } from "../../infrastructure/db/client.ts";
 import { nodes, readings } from "../../infrastructure/db/schema.ts";
 import type { NodeSummary, NodesRepository, Reading } from "./repository.ts";
 
@@ -14,35 +14,35 @@ export class PgNodesRepository implements NodesRepository {
       WHERE r.node_id = ${nodes.nodeId}
       ORDER BY r.received_at DESC, r.id DESC
       LIMIT 1
-    ) AS latest_reading`;
-    const rows = await this.db
-      .select({
-        nodeId: nodes.nodeId,
-        name: nodes.name,
-        location: nodes.location,
-        isActive: nodes.isActive,
-        lastSeenAt: nodes.lastSeenAt,
-        reading: {
-          id: sql<bigint | null>`latest_reading.id`.mapWith(BigInt),
-          nodeId: sql<string | null>`latest_reading.node_id`,
-          temperature: sql<number | null>`latest_reading.temperature`,
-          humidity: sql<number | null>`latest_reading.humidity`,
-          gas: sql<number | null>`latest_reading.gas`,
-          fan: sql<number | null>`latest_reading.fan`,
-          buzzer: sql<number | null>`latest_reading.buzzer`,
-          mode: sql<string | null>`latest_reading.mode`,
-          state: sql<string | null>`latest_reading.state`,
-          sensorOk: sql<boolean | null>`latest_reading.sensor_ok`,
-          rssi: sql<number | null>`latest_reading.rssi`,
-          uptime: sql<number | null>`latest_reading.uptime`,
-          receivedAt: sql<
-            string | null
-          >`to_char(latest_reading.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
-        },
-      })
-      .from(nodes)
-      .leftJoin(latestReading, sql`true`)
-      .where(eq(nodes.isActive, true));
+    ) AS latest_reading`,
+      rows = await this.db
+        .select({
+          nodeId: nodes.nodeId,
+          name: nodes.name,
+          location: nodes.location,
+          isActive: nodes.isActive,
+          lastSeenAt: nodes.lastSeenAt,
+          reading: {
+            id: sql<bigint | null>`latest_reading.id`.mapWith(BigInt),
+            nodeId: sql<string | null>`latest_reading.node_id`,
+            temperature: sql<number | null>`latest_reading.temperature`,
+            humidity: sql<number | null>`latest_reading.humidity`,
+            gas: sql<number | null>`latest_reading.gas`,
+            fan: sql<number | null>`latest_reading.fan`,
+            buzzer: sql<number | null>`latest_reading.buzzer`,
+            mode: sql<string | null>`latest_reading.mode`,
+            state: sql<string | null>`latest_reading.state`,
+            sensorOk: sql<boolean | null>`latest_reading.sensor_ok`,
+            rssi: sql<number | null>`latest_reading.rssi`,
+            uptime: sql<number | null>`latest_reading.uptime`,
+            receivedAt: sql<
+              string | null
+            >`to_char(latest_reading.received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+          },
+        })
+        .from(nodes)
+        .leftJoin(latestReading, sql`true`)
+        .where(eq(nodes.isActive, true));
 
     return rows.map(({ reading, ...node }) => ({
       ...node,
@@ -59,16 +59,14 @@ export class PgNodesRepository implements NodesRepository {
         },
       })
       .from(readings)
-      .innerJoin(
-        nodes,
-        and(eq(nodes.nodeId, readings.nodeId), eq(nodes.isActive, true)),
-      )
+      .innerJoin(nodes, and(eq(nodes.nodeId, readings.nodeId), eq(nodes.isActive, true)))
       .where(eq(readings.nodeId, nodeId))
       .orderBy(desc(readings.receivedAt), desc(readings.id))
       .limit(1);
     return row?.reading ?? null;
   }
 
+  // oxlint-disable-next-line max-params -- Mirrors the repository's explicit history query contract.
   async history(
     nodeId: string,
     from: Date,
@@ -85,10 +83,7 @@ export class PgNodesRepository implements NodesRepository {
         receivedAt: sql<string>`to_char(${readings.receivedAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
       })
       .from(readings)
-      .innerJoin(
-        nodes,
-        and(eq(nodes.nodeId, readings.nodeId), eq(nodes.isActive, true)),
-      )
+      .innerJoin(nodes, and(eq(nodes.nodeId, readings.nodeId), eq(nodes.isActive, true)))
       .where(
         and(
           eq(readings.nodeId, nodeId),

@@ -8,6 +8,7 @@ import {
 } from "./utc-cursor.ts";
 
 export type { ReadingCursor } from "./utc-cursor.ts";
+// oxlint-disable-next-line max-params -- Cursor version is bound here; decoding keeps query identity fields explicit.
 export const decodeReadingCursor = (
   value: string | undefined,
   nodeId: string,
@@ -15,10 +16,10 @@ export const decodeReadingCursor = (
   to: Date,
 ) => decodeCursor(value, NodesConstants.cursorVersion, nodeId, from, to);
 
-export type NodeReadingsPage = {
+export interface NodeReadingsPage {
   items: ReadingDto[];
   next_cursor: string | null;
-};
+}
 
 export class NodesService {
   constructor(private readonly repository: NodesRepository) {}
@@ -28,10 +29,13 @@ export class NodesService {
   }
 
   async latest(nodeId: string): Promise<Reading | null> {
-    if (!(await this.repository.exists(nodeId))) return null;
+    if (!(await this.repository.exists(nodeId))) {
+      return null;
+    }
     return this.repository.latest(nodeId);
   }
 
+  // oxlint-disable-next-line max-params -- History query parameters are distinct bounds and pagination inputs.
   async history(
     nodeId: string,
     from: Date,
@@ -39,26 +43,21 @@ export class NodesService {
     limit: number,
     cursor?: ReadingCursor,
   ): Promise<NodeReadingsPage> {
-    const readings = await this.repository.history(
-      nodeId,
-      from,
-      to,
-      limit + 1,
-      cursor,
-    );
-    const hasMore = readings.length > limit;
-    const page = hasMore ? readings.slice(0, limit) : readings;
+    const readings = await this.repository.history(nodeId, from, to, limit + 1, cursor),
+      hasMore = readings.length > limit,
+      page = hasMore ? readings.slice(0, limit) : readings,
+      lastReading = page.at(-1);
     return {
       items: page.map(toReadingDto),
       next_cursor:
-        hasMore && page.length > 0
+        hasMore && lastReading
           ? encodeReadingCursor(
               NodesConstants.cursorVersion,
               nodeId,
               from,
               to,
-              page[page.length - 1]!.receivedAt,
-              page[page.length - 1]!.id,
+              lastReading.receivedAt,
+              lastReading.id,
             )
           : null,
     };

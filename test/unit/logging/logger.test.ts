@@ -11,14 +11,9 @@ describe("createLogger", () => {
         callback();
       },
     });
-    const logger = createLogger(
-      { environment: "test", logLevel: "info" },
-      destination,
-    );
-    logger.info(
-      { password: "secret", nested: { token: "also-secret" } },
-      "event",
-    );
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const logger = createLogger({ environment: "test", logLevel: "info" }, destination);
+    logger.info({ password: "secret", nested: { token: "also-secret" } }, "event");
     await new Promise<void>((resolve) => logger.flush(() => resolve()));
     logger.info("after flush");
 

@@ -4,8 +4,8 @@ import { lastSeenAtSql } from "../../../src/infrastructure/db/timestamps.ts";
 
 describe("lastSeenAtSql", () => {
   test("encodes Date as a timestamp driver parameter in greatest", () => {
-    const receivedAt = new Date("2026-12-03T10:20:30.456Z");
-    const query = new PgDialect().sqlToQuery(lastSeenAtSql(receivedAt));
+    const receivedAt = new Date("2026-12-03T10:20:30.456Z"),
+      query = new PgDialect().sqlToQuery(lastSeenAtSql(receivedAt));
 
     expect(query.sql).toContain('greatest("nodes"."last_seen_at", $1)');
     expect(query.params).toEqual([receivedAt.toISOString()]);

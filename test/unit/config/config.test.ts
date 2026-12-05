@@ -24,12 +24,12 @@ describe("parseConfig", () => {
   });
 
   test("requires MQTT credentials without echoing secret values", () => {
-    expect(() =>
-      parseConfig({ ...requiredEnv, MQTT_USERNAME: undefined }),
-    ).toThrow("MQTT_USERNAME");
-    expect(() =>
-      parseConfig({ ...requiredEnv, MQTT_PASSWORD: undefined }),
-    ).toThrow("MQTT_PASSWORD");
+    expect(() => parseConfig({ ...requiredEnv, MQTT_USERNAME: undefined })).toThrow(
+      "MQTT_USERNAME",
+    );
+    expect(() => parseConfig({ ...requiredEnv, MQTT_PASSWORD: undefined })).toThrow(
+      "MQTT_PASSWORD",
+    );
     let errorMessage = "";
     try {
       parseConfig({
@@ -51,9 +51,8 @@ describe("parseConfig", () => {
       "MQTT_PASSWORD",
       "AUTH_ORIGIN",
     ] as const;
-    const previous = Object.fromEntries(
-      envKeys.map((key) => [key, Bun.env[key]]),
-    );
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const previous = Object.fromEntries(envKeys.map((key) => [key, Bun.env[key]]));
     Object.assign(Bun.env, {
       DATABASE_URL: "postgres://from-env",
       MQTT_URL: "mqtt://from-env",
@@ -66,8 +65,11 @@ describe("parseConfig", () => {
     } finally {
       for (const key of envKeys) {
         const value = previous[key];
-        if (value === undefined) delete Bun.env[key];
-        else Bun.env[key] = value;
+        if (value === undefined) {
+          delete Bun.env[key];
+        } else {
+          Bun.env[key] = value;
+        }
       }
     }
   });
@@ -81,12 +83,12 @@ describe("parseConfig", () => {
         AUTH_ORIGIN: "https://iot.example",
       }).mqttUrl,
     ).toBe("mqtts://broker");
-    expect(() =>
-      parseConfig({ ...requiredEnv, NODE_ENV: "production" }),
-    ).toThrow("requires MQTT_URL to use mqtts");
-    expect(() =>
-      parseConfig({ ...requiredEnv, MQTT_URL: "mqtt://user:secret@broker" }),
-    ).toThrow("without embedded credentials");
+    expect(() => parseConfig({ ...requiredEnv, NODE_ENV: "production" })).toThrow(
+      "requires MQTT_URL to use mqtts",
+    );
+    expect(() => parseConfig({ ...requiredEnv, MQTT_URL: "mqtt://user:secret@broker" })).toThrow(
+      "without embedded credentials",
+    );
     expect(() =>
       parseConfig({
         ...requiredEnv,
@@ -95,12 +97,10 @@ describe("parseConfig", () => {
     ).toThrow("query options are not allowed");
 
     expect(() => parseConfig({ ...requiredEnv, NODE_ENV: "prod" })).toThrow();
-    expect(() =>
-      parseConfig({ ...requiredEnv, AUTH_ORIGIN: undefined }),
-    ).toThrow("AUTH_ORIGIN");
-    expect(() =>
-      parseConfig({ ...requiredEnv, AUTH_ORIGIN: "https://iot.example/path" }),
-    ).toThrow("AUTH_ORIGIN");
+    expect(() => parseConfig({ ...requiredEnv, AUTH_ORIGIN: undefined })).toThrow("AUTH_ORIGIN");
+    expect(() => parseConfig({ ...requiredEnv, AUTH_ORIGIN: "https://iot.example/path" })).toThrow(
+      "AUTH_ORIGIN",
+    );
     expect(() =>
       parseConfig({
         ...requiredEnv,
@@ -109,8 +109,6 @@ describe("parseConfig", () => {
         AUTH_ORIGIN: "http://iot.example",
       }),
     ).toThrow("HTTPS");
-    expect(() => parseConfig({ ...requiredEnv, PORT: "70000" })).toThrow(
-      "PORT",
-    );
+    expect(() => parseConfig({ ...requiredEnv, PORT: "70000" })).toThrow("PORT");
   });
 });

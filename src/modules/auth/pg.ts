@@ -16,25 +16,18 @@ export class AuthPg implements AuthRepository {
   }
 
   async removeExpiredSessions(now: Date) {
-    await this.db
-      .delete(schema.adminSessions)
-      .where(lte(schema.adminSessions.expiresAt, now));
+    await this.db.delete(schema.adminSessions).where(lte(schema.adminSessions.expiresAt, now));
   }
 
   async createSession(userId: string, tokenHash: string, expiresAt: Date) {
-    await this.db
-      .insert(schema.adminSessions)
-      .values({ userId, tokenHash, expiresAt });
+    await this.db.insert(schema.adminSessions).values({ userId, tokenHash, expiresAt });
   }
 
   async findActiveSessionUser(tokenHash: string, now: Date) {
     const [row] = await this.db
       .select({ user: schema.adminUsers })
       .from(schema.adminSessions)
-      .innerJoin(
-        schema.adminUsers,
-        eq(schema.adminSessions.userId, schema.adminUsers.id),
-      )
+      .innerJoin(schema.adminUsers, eq(schema.adminSessions.userId, schema.adminUsers.id))
       .where(
         and(
           eq(schema.adminSessions.tokenHash, tokenHash),
@@ -47,8 +40,6 @@ export class AuthPg implements AuthRepository {
   }
 
   async deleteSession(tokenHash: string) {
-    await this.db
-      .delete(schema.adminSessions)
-      .where(eq(schema.adminSessions.tokenHash, tokenHash));
+    await this.db.delete(schema.adminSessions).where(eq(schema.adminSessions.tokenHash, tokenHash));
   }
 }

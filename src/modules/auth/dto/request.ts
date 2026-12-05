@@ -6,6 +6,7 @@ export namespace AuthRequestDto {
     password: t.String({ minLength: 1, maxLength: 256 }),
   });
 
+  // oxlint-disable-next-line one-var -- Login and logout accept distinct request schemas.
   export const Logout = t.Object({});
 
   export type Login = typeof Login.static;

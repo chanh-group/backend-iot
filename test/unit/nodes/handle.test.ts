@@ -19,47 +19,52 @@ const reading = {
   rssi: -50,
   uptime: 1,
 };
-let current: unknown = { id: "a", username: "admin", role: "admin" };
-let failAuth = false;
-let failList = false;
-let activeNode = true;
-let latestReading = true;
-let historyCall: unknown[] = [];
-let historyRows: unknown[] = [];
+let current: unknown = { id: "a", username: "admin", role: "admin" },
+  failAuth = false,
+  failList = false,
+  activeNode = true,
+  latestReading = true,
+  historyCall: unknown[] = [],
+  historyRows: unknown[] = [];
+// oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
 const auth = {
-  current: async (token?: string) => {
-    if (failAuth) throw new Error("auth store unavailable");
-    return token === "valid" ? current : null;
+    current: async (token?: string) => {
+      if (failAuth) {
+        throw new Error("auth store unavailable");
+      }
+      return token === "valid" ? current : null;
+    },
   },
-};
-const service = new NodesService({
-  list: async () => {
-    if (failList) throw new Error("db secret");
-    return [
-      {
-        nodeId: "n1",
-        name: null,
-        location: null,
-        isActive: true,
-        lastSeenAt: null,
-        latest: reading,
-      },
-    ];
-  },
-  latest: async () => (latestReading ? reading : null),
-  exists: async () => activeNode,
-  history: async (...args: unknown[]) => {
-    historyCall = args;
-    return historyRows;
-  },
-} as never);
-const app = nodesRoutes(service, auth as never, true);
-const get = (path: string, cookie?: string) =>
-  app.handle(
-    new Request(`https://iot.example${path}`, {
-      headers: cookie ? { cookie: `__Host-session=${cookie}` } : {},
-    }),
-  );
+  service = new NodesService({
+    list: async () => {
+      if (failList) {
+        throw new Error("db secret");
+      }
+      return [
+        {
+          nodeId: "n1",
+          name: null,
+          location: null,
+          isActive: true,
+          lastSeenAt: null,
+          latest: reading,
+        },
+      ];
+    },
+    latest: async () => (latestReading ? reading : null),
+    exists: async () => activeNode,
+    history: async (...args: unknown[]) => {
+      historyCall = args;
+      return historyRows;
+    },
+  } as never),
+  app = nodesRoutes(service, auth as never, true),
+  get = (path: string, cookie?: string) =>
+    app.handle(
+      new Request(`https://iot.example${path}`, {
+        headers: cookie ? { cookie: `__Host-session=${cookie}` } : {},
+      }),
+    );
 
 describe("node HTTP routes", () => {
   test("encodes decoded reading dates as UTC ISO strings", () => {
@@ -82,11 +87,8 @@ describe("node HTTP routes", () => {
     current = { id: "a", username: "admin", role: "admin" };
     expect((await get("/api/nodes/n1/latest")).status).toBe(401);
     expect(
-      (
-        await get(
-          "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
-        )
-      ).status,
+      (await get("/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"))
+        .status,
     ).toBe(401);
   });
 
@@ -117,9 +119,9 @@ describe("node HTTP routes", () => {
         },
       ],
     });
-    const latest = (await (
-      await get("/api/nodes/n1/latest", "valid")
-    ).json()) as { item: { id: string; receivedAt: string } };
+    const latest = (await (await get("/api/nodes/n1/latest", "valid")).json()) as {
+      item: { id: string; receivedAt: string };
+    };
     expect(latest.item.id).toBe("9007199254740993");
     expect(latest.item.receivedAt).toBe("2026-01-01T12:00:00.000500Z");
     expect(latest.item).not.toHaveProperty("cursorReceivedAt");
@@ -127,20 +129,27 @@ describe("node HTTP routes", () => {
 
   test("serializes the same microsecond timestamp across list, latest, and history", async () => {
     const list = (await (await get("/api/nodes", "valid")).json()) as {
-      items: { latest: Record<string, unknown> }[];
-    };
-    const latest = (await (
-      await get("/api/nodes/n1/latest", "valid")
-    ).json()) as { item: Record<string, unknown> };
+        items: { latest: Record<string, unknown> }[];
+      },
+      latest = (await (await get("/api/nodes/n1/latest", "valid")).json()) as {
+        item: Record<string, unknown>;
+      };
     historyRows = [reading];
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const history = (await (
-      await get(
-        "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
-        "valid",
-      )
-    ).json()) as { items: Record<string, unknown>[] };
-
-    for (const dto of [list.items[0]!.latest, latest.item, history.items[0]!]) {
+        await get(
+          "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+          "valid",
+        )
+      ).json()) as { items: Record<string, unknown>[] },
+      // oxlint-disable-next-line prefer-destructuring -- Explicit indexing clarifies the selected result position.
+      listedNode = list.items[0],
+      // oxlint-disable-next-line prefer-destructuring -- Explicit indexing clarifies the selected result position.
+      historyItem = history.items[0];
+    if (!listedNode || !historyItem) {
+      throw new Error("Expected node and history response items");
+    }
+    for (const dto of [listedNode.latest, latest.item, historyItem]) {
       expect(dto.receivedAt).toBe("2026-01-01T12:00:00.000500Z");
       expect(dto).not.toHaveProperty("cursorReceivedAt");
     }
@@ -154,6 +163,7 @@ describe("node HTTP routes", () => {
     expect(await inactive.json()).toEqual({ error: "not_found" });
     activeNode = true;
     latestReading = false;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const withoutReadings = await get("/api/nodes/n1/latest", "valid");
     expect(withoutReadings.status).toBe(404);
     expect(await withoutReadings.json()).toEqual({ error: "not_found" });
@@ -161,22 +171,13 @@ describe("node HTTP routes", () => {
   });
 
   test("validates required UTC range and limit before calling the service", async () => {
-    const base =
-      "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z";
-    expect(
-      (await get("/api/nodes/n1/readings?to=2026-01-02T00:00:00Z", "valid"))
-        .status,
-    ).toBe(400);
-    expect(
-      (await get("/api/nodes/n1/readings?from=2026-01-01T00:00:00Z", "valid"))
-        .status,
-    ).toBe(400);
-    expect(
-      (await get(base.replace("2026-01-02", "2026-01-01"), "valid")).status,
-    ).toBe(400);
-    expect(
-      (await get(base.replace("2026-01-02", "2025-12-31"), "valid")).status,
-    ).toBe(400);
+    const base = "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z";
+    expect((await get("/api/nodes/n1/readings?to=2026-01-02T00:00:00Z", "valid")).status).toBe(400);
+    expect((await get("/api/nodes/n1/readings?from=2026-01-01T00:00:00Z", "valid")).status).toBe(
+      400,
+    );
+    expect((await get(base.replace("2026-01-02", "2026-01-01"), "valid")).status).toBe(400);
+    expect((await get(base.replace("2026-01-02", "2025-12-31"), "valid")).status).toBe(400);
     expect((await get(`${base}&limit=501`, "valid")).status).toBe(400);
     expect((await get(`${base}&limit=1e2`, "valid")).status).toBe(400);
     for (const invalid of [
@@ -185,17 +186,15 @@ describe("node HTTP routes", () => {
       "2026-01-01T00:00:00.1234Z",
       "not-a-date",
     ]) {
-      const invalidFrom = await get(
-        base.replace("2026-01-01T00:00:00Z", invalid),
-        "valid",
-      );
-      const invalidTo = await get(
-        base.replace("2026-01-02T00:00:00Z", invalid),
-        "valid",
-      );
+      // oxlint-disable-next-line no-await-in-loop -- Sequential awaits verify polling/order behavior.
+      const invalidFrom = await get(base.replace("2026-01-01T00:00:00Z", invalid), "valid"),
+        // oxlint-disable-next-line no-await-in-loop -- Sequential awaits verify polling/order behavior.
+        invalidTo = await get(base.replace("2026-01-02T00:00:00Z", invalid), "valid");
       expect(invalidFrom.status).toBe(400);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential awaits verify polling/order behavior.
       expect(await invalidFrom.json()).toEqual({ error: "invalid_request" });
       expect(invalidTo.status).toBe(400);
+      // oxlint-disable-next-line no-await-in-loop -- Sequential awaits verify polling/order behavior.
       expect(await invalidTo.json()).toEqual({ error: "invalid_request" });
     }
     expect((await get(base, "valid")).status).toBe(200);
@@ -203,17 +202,13 @@ describe("node HTTP routes", () => {
   });
 
   test("validates microsecond cursors and omits the internal timestamp field", async () => {
-    const from = "2026-01-01T00:00:00.000Z";
-    const to = "2026-01-02T00:00:00.000Z";
-    historyRows = [
-      reading,
-      { ...reading, id: 2n, receivedAt: "2026-01-01T12:00:00.000400Z" },
-    ];
-    const response = await get(
-      `/api/nodes/n1/readings?from=${from}&to=${to}&limit=1`,
-      "valid",
-    );
+    const from = "2026-01-01T00:00:00.000Z",
+      to = "2026-01-02T00:00:00.000Z";
+    historyRows = [reading, { ...reading, id: 2n, receivedAt: "2026-01-01T12:00:00.000400Z" }];
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const response = await get(`/api/nodes/n1/readings?from=${from}&to=${to}&limit=1`, "valid");
     expect(response.status).toBe(200);
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const body = (await response.json()) as {
       items: Record<string, unknown>[];
       next_cursor: string;
@@ -224,6 +219,7 @@ describe("node HTTP routes", () => {
     expect(historyCall[1]).toEqual(new Date(from));
     expect(historyCall[2]).toEqual(new Date(to));
 
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const invalidDate = await get(
       `/api/nodes/n1/readings?from=${from}&to=${to}&cursor=${Buffer.from(JSON.stringify({ v: 1, n: "n1", f: new Date(from).toISOString(), t: new Date(to).toISOString(), r: "2026-02-30T00:00:00.000500Z", i: "3" })).toString("base64url")}`,
       "valid",
@@ -233,17 +229,18 @@ describe("node HTTP routes", () => {
   });
 
   test("rejects invalid cursors and sanitizes authentication and storage errors", async () => {
-    const base =
-      "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z";
-    const invalid = await get(`${base}&cursor=bad!`, "valid");
+    const base = "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+      invalid = await get(`${base}&cursor=bad!`, "valid");
     expect(invalid.status).toBe(400);
     expect(await invalid.json()).toEqual({ error: "invalid_cursor" });
     failAuth = true;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const authError = await get("/api/nodes", "valid");
     expect(authError.status).toBe(500);
     expect(await authError.json()).toEqual({ error: "internal_error" });
     failAuth = false;
     failList = true;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const dbError = await get("/api/nodes", "valid");
     expect(dbError.status).toBe(500);
     expect(await dbError.json()).toEqual({ error: "internal_error" });

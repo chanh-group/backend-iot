@@ -1,11 +1,13 @@
-import { connect } from "mqtt";
-import type { IClientOptions, MqttClient } from "mqtt";
+import { connect, type IClientOptions, type MqttClient } from "mqtt";
 import type { Logger } from "pino";
 
 import type { IngestReadingResult } from "../../modules/readings/ingest-reading.ts";
 
+// oxlint-disable-next-line one-var -- Public MQTT topic and queue limits remain separate named constants.
 export const TELEMETRY_TOPIC = "granary/+/telemetry";
+// oxlint-disable-next-line one-var -- Queue capacity is an independent operational limit.
 export const MAX_QUEUED_TELEMETRY = 100;
+// oxlint-disable-next-line one-var -- Shutdown timeout is an independent operational limit.
 export const MQTT_SHUTDOWN_TIMEOUT_MS = 5_000;
 
 type IngestReading = (
@@ -13,102 +15,111 @@ type IngestReading = (
   payload: Uint8Array,
   receivedAt: Date,
 ) => Promise<IngestReadingResult>;
-type QueuedMessage = { topic: string; payload: Buffer; receivedAt: Date };
+interface QueuedMessage {
+  topic: string;
+  payload: Buffer;
+  receivedAt: Date;
+}
 
-export function startTelemetryIngestion(
+// oxlint-disable-next-line one-var, max-params -- Oxfmt's const-arrow output triggers one-var; keep ingestion as a standalone public API with its dependencies explicit.
+export const startTelemetryIngestion = (
   client: MqttClient,
   ingest: IngestReading,
   logger: Logger,
   shutdownTimeoutMs = MQTT_SHUTDOWN_TIMEOUT_MS,
-) {
+) => {
   const queue: QueuedMessage[] = [];
-  let stopping = false;
-  let active = false;
-  let droppedSinceLog = 0;
-  let queueFullLogged = false;
-  let stopPromise: Promise<void> | undefined;
-  let resolveDrain: (() => void) | undefined;
+  let stopping = false,
+    active = false,
+    droppedSinceLog = 0,
+    queueFullLogged = false,
+    stopPromise: Promise<void> | undefined,
+    resolveDrain: (() => void) | undefined;
 
+  // oxlint-disable-next-line one-var -- Queue callbacks have distinct state transitions and lifetimes.
   const logDropped = () => {
-    if (droppedSinceLog === 0) return;
-    logger.warn(
-      { event: "mqtt.telemetry.dropped", droppedCount: droppedSinceLog },
-      "MQTT telemetry dropped because the bounded queue is full or shutdown expired",
-    );
-    droppedSinceLog = 0;
-    queueFullLogged = false;
-  };
-
-  const drain = () => {
-    if (active) return;
-    const message = queue.shift();
-    if (!message) {
-      logDropped();
-      if (stopping) resolveDrain?.();
-      return;
-    }
-
-    queueFullLogged = false;
-    logDropped();
-    active = true;
-    void ingest(message.topic, message.payload, message.receivedAt)
-      .then((result) => {
-        if (result.status === "rejected") {
-          logger.warn(
-            { event: "mqtt.telemetry.rejected", reason: result.reason },
-            "MQTT telemetry rejected",
-          );
-        } else if (result.status === "ignored") {
-          logger.warn(
-            { event: "mqtt.telemetry.ignored", reason: result.reason },
-            "MQTT telemetry ignored",
-          );
-        }
-      })
-      .catch(() => {
-        logger.error(
-          { event: "mqtt.telemetry.ingest_failed" },
-          "MQTT telemetry ingestion failed",
-        );
-      })
-      .finally(() => {
-        active = false;
-        drain();
-      });
-  };
-
-  const onConnect = () => {
-    logger.info({ event: "mqtt.connected" }, "MQTT connected");
-    client.subscribe(TELEMETRY_TOPIC, { qos: 0 }, (error) => {
-      if (error)
-        logger.error(
-          { event: "mqtt.subscribe_failed" },
-          "MQTT telemetry subscription failed",
-        );
-    });
-  };
-  const onReconnect = () =>
-    logger.info({ event: "mqtt.reconnecting" }, "MQTT reconnecting");
-  const onError = (_error: Error) =>
-    logger.error({ event: "mqtt.connection_error" }, "MQTT connection error");
-  const onMessage = (topic: string, payload: Buffer) => {
-    if (stopping || !/^granary\/[^/]+\/telemetry$/.test(topic)) return;
-    const receivedAt = new Date();
-    if (queue.length >= MAX_QUEUED_TELEMETRY) {
-      droppedSinceLog++;
-      if (!queueFullLogged) {
-        logger.warn(
-          { event: "mqtt.telemetry.queue_full", droppedCount: 1 },
-          "MQTT telemetry dropped because the bounded queue is full",
-        );
-        queueFullLogged = true;
-        droppedSinceLog = 0;
+      if (droppedSinceLog === 0) {
+        return;
       }
-      return;
-    }
-    queue.push({ topic, payload, receivedAt });
-    drain();
-  };
+      logger.warn(
+        { event: "mqtt.telemetry.dropped", droppedCount: droppedSinceLog },
+        "MQTT telemetry dropped because the bounded queue is full or shutdown expired",
+      );
+      droppedSinceLog = 0;
+      queueFullLogged = false;
+    },
+    drain = () => {
+      if (active) {
+        return;
+      }
+      const message = queue.shift();
+      if (!message) {
+        logDropped();
+        if (stopping) {
+          resolveDrain?.();
+        }
+        return;
+      }
+
+      queueFullLogged = false;
+      logDropped();
+      active = true;
+      void ingest(message.topic, message.payload, message.receivedAt)
+        .then((result) => {
+          if (result.status === "rejected") {
+            logger.warn(
+              { event: "mqtt.telemetry.rejected", reason: result.reason },
+              "MQTT telemetry rejected",
+            );
+          } else if (result.status === "ignored") {
+            logger.warn(
+              { event: "mqtt.telemetry.ignored", reason: result.reason },
+              "MQTT telemetry ignored",
+            );
+          }
+        })
+        .catch(() => {
+          logger.error(
+            { event: "mqtt.telemetry.ingest_failed" },
+            "MQTT telemetry ingestion failed",
+          );
+        })
+        .finally(() => {
+          active = false;
+          drain();
+        });
+    },
+    onConnect = () => {
+      logger.info({ event: "mqtt.connected" }, "MQTT connected");
+      client.subscribe(TELEMETRY_TOPIC, { qos: 0 }, (error) => {
+        if (error) {
+          logger.error({ event: "mqtt.subscribe_failed" }, "MQTT telemetry subscription failed");
+        }
+      });
+    },
+    onReconnect = () => logger.info({ event: "mqtt.reconnecting" }, "MQTT reconnecting"),
+    onError = (_error: Error) =>
+      logger.error({ event: "mqtt.connection_error" }, "MQTT connection error"),
+    onMessage = (topic: string, payload: Buffer) => {
+      if (stopping || !/^granary\/[^/]+\/telemetry$/.test(topic)) {
+        return;
+      }
+      const receivedAt = new Date();
+      if (queue.length >= MAX_QUEUED_TELEMETRY) {
+        droppedSinceLog++;
+        if (!queueFullLogged) {
+          logger.warn(
+            { event: "mqtt.telemetry.queue_full", droppedCount: 1 },
+            "MQTT telemetry dropped because the bounded queue is full",
+          );
+          queueFullLogged = true;
+          droppedSinceLog = 0;
+        }
+        return;
+      }
+      queue.push({ topic, payload, receivedAt });
+      drain();
+    };
 
   client.on("connect", onConnect);
   client.on("reconnect", onReconnect);
@@ -117,7 +128,9 @@ export function startTelemetryIngestion(
 
   return {
     async stop() {
-      if (stopPromise) return stopPromise;
+      if (stopPromise) {
+        return stopPromise;
+      }
       stopping = true;
       client.removeListener("connect", onConnect);
       client.removeListener("reconnect", onReconnect);
@@ -169,13 +182,12 @@ export function startTelemetryIngestion(
       return stopPromise;
     },
   };
-}
+};
 
-export function connectTelemetryMqtt(
+// oxlint-disable-next-line one-var, max-params -- Oxfmt's const-arrow output triggers one-var; keep the MQTT factory as a standalone public API.
+export const connectTelemetryMqtt = (
   brokerUrl: string,
   ingest: IngestReading,
   logger: Logger,
   options?: IClientOptions,
-) {
-  return startTelemetryIngestion(connect(brokerUrl, options), ingest, logger);
-}
+) => startTelemetryIngestion(connect(brokerUrl, options), ingest, logger);

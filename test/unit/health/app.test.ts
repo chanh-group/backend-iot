@@ -5,9 +5,7 @@ import { createLogger } from "../../../src/infrastructure/logging/logger.ts";
 
 describe("GET /api/health", () => {
   test("returns an OK liveness response", async () => {
-    const response = await app.handle(
-      new Request("http://localhost/api/health"),
-    );
+    const response = await app.handle(new Request("http://localhost/api/health"));
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
@@ -30,26 +28,20 @@ describe("GET /api/health", () => {
       "https://iot.example",
       true,
     );
-    expect(
-      (await composed.handle(new Request("https://iot.example/api/auth/me")))
-        .status,
-    ).toBe(401);
-    expect(
-      await (
-        await composed.handle(new Request("https://iot.example/api/health"))
-      ).json(),
-    ).toEqual({ status: "ok" });
-    const protectedNodes = await composed.handle(
-      new Request("https://iot.example/api/nodes"),
+    expect((await composed.handle(new Request("https://iot.example/api/auth/me"))).status).toBe(
+      401,
     );
+    expect(
+      await (await composed.handle(new Request("https://iot.example/api/health"))).json(),
+    ).toEqual({ status: "ok" });
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const protectedNodes = await composed.handle(new Request("https://iot.example/api/nodes"));
     expect(protectedNodes.status).toBe(401);
     expect(await protectedNodes.json()).toEqual({ error: "unauthorized" });
   });
 
   test("returns not found for an unknown route", async () => {
-    const response = await app.handle(
-      new Request("http://localhost/not-found"),
-    );
+    const response = await app.handle(new Request("http://localhost/not-found"));
 
     expect(response.status).toBe(404);
   });
@@ -72,6 +64,7 @@ describe("GET /api/health", () => {
       "https://iot.example",
       true,
     );
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const invalid = await composed.handle(
       new Request("https://iot.example/api/auth/login", {
         method: "POST",
@@ -82,9 +75,8 @@ describe("GET /api/health", () => {
         body: "{}",
       }),
     );
-    const internal = await composed.handle(
-      new Request("https://iot.example/api/auth/me"),
-    );
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const internal = await composed.handle(new Request("https://iot.example/api/auth/me"));
     expect(invalid.status).toBe(400);
     expect(internal.status).toBe(500);
     expect(internal.headers.get("X-Request-Id")).toBeTruthy();
@@ -101,6 +93,7 @@ describe("GET /api/health", () => {
         },
       }),
     );
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const composed = createApp(
       {
         login: async () => ({ kind: "invalid" as const }),
@@ -117,6 +110,7 @@ describe("GET /api/health", () => {
       true,
       logger,
     );
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const [health, unauthorized] = await Promise.all([
       composed.handle(
         new Request("https://iot.example/api/health?token=query-secret", {
@@ -132,16 +126,13 @@ describe("GET /api/health", () => {
         }),
       ),
     ]);
-    const ids = [
-      health.headers.get("X-Request-Id"),
-      unauthorized.headers.get("X-Request-Id"),
-    ];
-    expect(ids.every((id) => !!id && id !== "caller-id")).toBe(true);
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const ids = [health.headers.get("X-Request-Id"), unauthorized.headers.get("X-Request-Id")];
+    expect(ids.every((id) => Boolean(id) && id !== "caller-id")).toBe(true);
     expect(new Set(ids).size).toBe(2);
     expect(unauthorized.status).toBe(401);
-    await new Promise<void>((resolve) =>
-      logger.flush(() => setTimeout(resolve, 0)),
-    );
+    await new Promise<void>((resolve) => logger.flush(() => setTimeout(resolve, 0)));
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const lines = output
       .trim()
       .split("\n")
@@ -150,10 +141,7 @@ describe("GET /api/health", () => {
     expect(lines.map((line) => line.statusCode).sort()).toEqual([200, 401]);
     expect(lines.map((line) => line.requestId).sort()).toEqual(ids.sort());
     expect(
-      lines.every(
-        (line) =>
-          line.event === "http.request.completed" && line.durationMs >= 0,
-      ),
+      lines.every((line) => line.event === "http.request.completed" && line.durationMs >= 0),
     ).toBe(true);
     expect(output).not.toContain("query-secret");
     expect(output).not.toContain("cookie-secret");

@@ -2,6 +2,7 @@ import { t } from "elysia";
 
 export namespace NodesResponseDto {
   export const Error = t.Object({ error: t.String() });
+  // oxlint-disable-next-line one-var -- DTO schemas have distinct meanings and are used separately by routes.
   export const Reading = t.Object({
     id: t.String(),
     nodeId: t.String(),
@@ -17,6 +18,7 @@ export namespace NodesResponseDto {
     uptime: t.Number(),
     receivedAt: t.String(),
   });
+  // oxlint-disable-next-line one-var -- DTO schemas have distinct meanings and are used separately by routes.
   export const ReadingsPage = t.Object({
     items: t.Array(Reading),
     next_cursor: t.Union([t.String(), t.Null()]),
