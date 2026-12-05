@@ -11,17 +11,29 @@ import {
 } from "../../../src/infrastructure/mqtt/telemetry-client.ts";
 import type { IngestReadingResult } from "../../../src/modules/readings/ingest-reading.ts";
 
+interface SubscriptionGrant {
+  topic: string;
+  qos: number;
+}
+type SubscriptionCallback = (error: Error | null, granted?: SubscriptionGrant[]) => void;
+
 class FakeMqttClient extends EventEmitter {
+  options: { resubscribe?: boolean } = { resubscribe: true };
   subscriptions: { topic: string; options: { qos: 0 } }[] = [];
+  subscriptionCallbacks: SubscriptionCallback[] = [];
   ended = false;
   endForce?: boolean;
   endCallback?: () => void;
   endCalls: { force: boolean; callback: () => void }[] = [];
   subscribeError?: Error;
+  autoReplyToSubscribe = true;
 
-  subscribe(topic: string, options: { qos: 0 }, callback: (error?: Error | null) => void) {
+  subscribe(topic: string, options: { qos: 0 }, callback: SubscriptionCallback) {
     this.subscriptions.push({ topic, options });
-    callback(this.subscribeError);
+    this.subscriptionCallbacks.push(callback);
+    if (this.autoReplyToSubscribe) {
+      callback(this.subscribeError ?? null, this.subscribeError ? undefined : [{ topic, qos: 0 }]);
+    }
   }
 
   end(force: boolean, _options: object, callback: () => void) {
@@ -58,25 +70,115 @@ const saved: IngestReadingResult = { status: "saved", receivedAt: new Date(0) },
 describe("MQTT telemetry ingestion", () => {
   test("subscribes on connect and reconnect and reports connection events", () => {
     const client = new FakeMqttClient(),
-      { logger, lines } = createLogger();
-    startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+      { logger, lines } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    expect(ingestion.isConnected()).toBe(false);
     client.emit("connect");
+    expect(ingestion.isConnected()).toBe(true);
     client.emit("reconnect");
+    expect(ingestion.isConnected()).toBe(false);
     client.emit("connect");
+    expect(ingestion.isConnected()).toBe(true);
+    client.emit("offline");
+    expect(ingestion.isConnected()).toBe(false);
+    client.emit("connect");
+    expect(ingestion.isConnected()).toBe(true);
+    client.emit("close");
+    expect(ingestion.isConnected()).toBe(false);
     expect(client.subscriptions).toEqual([
       { topic: TELEMETRY_TOPIC, options: { qos: 0 } },
       { topic: TELEMETRY_TOPIC, options: { qos: 0 } },
+      { topic: TELEMETRY_TOPIC, options: { qos: 0 } },
     ]);
+    expect(client.options.resubscribe).toBe(false);
     expect(lines.join("")).toContain("mqtt.reconnecting");
+  });
+
+  test("marks observability only after a successful SUBACK with the requested grant", () => {
+    const client = new FakeMqttClient(),
+      { logger } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.autoReplyToSubscribe = false;
+    client.emit("connect");
+    expect(ingestion.isConnected()).toBe(false);
+    client.subscriptionCallbacks[0]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(true);
+  });
+
+  test("does not mark observability for rejected or mismatched SUBACK grants", () => {
+    const client = new FakeMqttClient(),
+      { logger } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.autoReplyToSubscribe = false;
+    client.emit("connect");
+    client.subscriptionCallbacks[0]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 128 }]);
+    expect(ingestion.isConnected()).toBe(false);
+    client.emit("connect");
+    client.subscriptionCallbacks[1]?.(null, [{ topic: "granary/+/status", qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(false);
+  });
+
+  test("ignores a late SUBACK from an earlier connection generation", () => {
+    const client = new FakeMqttClient(),
+      { logger } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.autoReplyToSubscribe = false;
+    client.emit("connect");
+    client.emit("offline");
+    client.emit("connect");
+    client.subscriptionCallbacks[0]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(false);
+    client.subscriptionCallbacks[1]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(true);
+    client.emit("reconnect");
+    client.subscriptionCallbacks[1]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(false);
+  });
+
+  test("stop resets confirmed observability and invalidates pending SUBACK callbacks", async () => {
+    const client = new FakeMqttClient(),
+      { logger } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.autoReplyToSubscribe = false;
+    client.emit("connect");
+    client.subscriptionCallbacks[0]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(true);
+    // oxlint-disable-next-line one-var -- Stop begins after confirming the connected precondition.
+    const stopping = ingestion.stop();
+    expect(ingestion.isConnected()).toBe(false);
+    client.subscriptionCallbacks[0]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(false);
+    client.endCallback?.();
+    await stopping;
+  });
+
+  test("stop invalidates an outstanding SUBACK", async () => {
+    const client = new FakeMqttClient(),
+      { logger } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.autoReplyToSubscribe = false;
+    client.emit("connect");
+    // oxlint-disable-next-line one-var -- Stop begins after creating the pending SUBACK precondition.
+    const stopping = ingestion.stop();
+    client.subscriptionCallbacks[0]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(false);
+    client.endCallback?.();
+    await stopping;
   });
 
   test("reports subscribe and broker errors without logging secret-bearing error text", () => {
     const client = new FakeMqttClient(),
-      { logger, lines } = createLogger();
-    client.subscribeError = new Error("mqtt://user:password@broker");
-    startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+      { logger, lines } = createLogger(),
+      ingestion = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
+    client.autoReplyToSubscribe = false;
     client.emit("connect");
+    client.subscriptionCallbacks[0]?.(new Error("mqtt://user:password@broker"), undefined);
+    expect(ingestion.isConnected()).toBe(false);
+    client.emit("connect");
+    client.subscriptionCallbacks[1]?.(null, [{ topic: TELEMETRY_TOPIC, qos: 0 }]);
+    expect(ingestion.isConnected()).toBe(true);
     client.emit("error", new Error("mqtt://user:password@broker"));
+    expect(ingestion.isConnected()).toBe(true);
     // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const output = lines.join("");
     expect(output).toContain("mqtt.subscribe_failed");

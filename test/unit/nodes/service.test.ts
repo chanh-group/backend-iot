@@ -111,6 +111,45 @@ describe("NodesService history pagination", () => {
     expect(latestCalls).toBe(1);
   });
 
+  test("classifies telemetry freshness only while MQTT is observable", async () => {
+    const now = new Date("2026-01-01T00:01:00.000Z"),
+      node = {
+        nodeId: "n1",
+        name: null,
+        location: null,
+        isActive: true,
+        lastSeenAt: new Date(now.getTime() - 30_000) as Date | null,
+        latest: null,
+      },
+      repository = { list: async () => [node] },
+      connected = new NodesService(repository as never, () => true),
+      disconnected = new NodesService(repository as never, () => false);
+
+    expect((await connected.list(now))[0]?.freshness).toBe("fresh");
+    node.lastSeenAt = new Date(now.getTime() - 30_001);
+    expect((await connected.list(now))[0]?.freshness).toBe("stale");
+    expect((await disconnected.list(now))[0]?.freshness).toBe("unknown");
+    node.lastSeenAt = null;
+    expect((await connected.list(now))[0]?.freshness).toBe("no_telemetry");
+    expect((await disconnected.list(now))[0]?.freshness).toBe("no_telemetry");
+
+    node.lastSeenAt = now;
+    let brokerObservable = true,
+      finishList: ((rows: (typeof node)[]) => void) | undefined;
+    // oxlint-disable-next-line one-var -- The delayed repository starts a separate async act phase.
+    const delayedRepository = {
+        list: () =>
+          new Promise<(typeof node)[]>((resolve) => {
+            finishList = resolve;
+          }),
+      },
+      delayedService = new NodesService(delayedRepository as never, () => brokerObservable),
+      delayedList = delayedService.list(now);
+    brokerObservable = false;
+    finishList?.([node]);
+    expect((await delayedList)[0]?.freshness).toBe("unknown");
+  });
+
   test("rejects malformed, out-of-range, and invalid-bound cursors", () => {
     const from = new Date("2026-01-01T00:00:00.000Z"),
       to = new Date("2026-01-02T00:00:00.000Z");

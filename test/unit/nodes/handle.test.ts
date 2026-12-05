@@ -35,29 +35,32 @@ const auth = {
       return token === "valid" ? current : null;
     },
   },
-  service = new NodesService({
-    list: async () => {
-      if (failList) {
-        throw new Error("db secret");
-      }
-      return [
-        {
-          nodeId: "n1",
-          name: null,
-          location: null,
-          isActive: true,
-          lastSeenAt: null,
-          latest: reading,
-        },
-      ];
-    },
-    latest: async () => (latestReading ? reading : null),
-    exists: async () => activeNode,
-    history: async (...args: unknown[]) => {
-      historyCall = args;
-      return historyRows;
-    },
-  } as never),
+  service = new NodesService(
+    {
+      list: async () => {
+        if (failList) {
+          throw new Error("db secret");
+        }
+        return [
+          {
+            nodeId: "n1",
+            name: null,
+            location: null,
+            isActive: true,
+            lastSeenAt: new Date(reading.receivedAt),
+            latest: reading,
+          },
+        ];
+      },
+      latest: async () => (latestReading ? reading : null),
+      exists: async () => activeNode,
+      history: async (...args: unknown[]) => {
+        historyCall = args;
+        return historyRows;
+      },
+    } as never,
+    () => true,
+  ),
   app = nodesRoutes(service, auth as never, true),
   get = (path: string, cookie?: string) =>
     app.handle(
@@ -100,7 +103,8 @@ describe("node HTTP routes", () => {
           name: null,
           location: null,
           isActive: true,
-          lastSeenAt: null,
+          lastSeenAt: "2026-01-01T12:00:00.000Z",
+          freshness: "stale",
           latest: {
             id: "9007199254740993",
             nodeId: "n1",

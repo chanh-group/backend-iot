@@ -21,11 +21,39 @@ export interface NodeReadingsPage {
   next_cursor: string | null;
 }
 
-export class NodesService {
-  constructor(private readonly repository: NodesRepository) {}
+export type NodeFreshness = "fresh" | "stale" | "unknown" | "no_telemetry";
 
-  list(): Promise<NodeSummary[]> {
-    return this.repository.list();
+// oxlint-disable-next-line one-var -- Freshness classification is a named domain rule.
+const getNodeFreshness = (
+  lastSeenAt: Date | null,
+  now: Date,
+  brokerConnected: boolean,
+): NodeFreshness => {
+  if (!lastSeenAt) {
+    return "no_telemetry";
+  }
+  if (!brokerConnected) {
+    return "unknown";
+  }
+  return now.getTime() - lastSeenAt.getTime() > NodesConstants.telemetryStaleAfterMs
+    ? "stale"
+    : "fresh";
+};
+
+export class NodesService {
+  constructor(
+    private readonly repository: NodesRepository,
+    private readonly brokerConnected: () => boolean = () => false,
+  ) {}
+
+  async list(now?: Date): Promise<(NodeSummary & { freshness: NodeFreshness })[]> {
+    const listedNodes = await this.repository.list(),
+      checkedAt = now ?? new Date(),
+      brokerConnected = this.brokerConnected();
+    return listedNodes.map((node) => ({
+      ...node,
+      freshness: getNodeFreshness(node.lastSeenAt, checkedAt, brokerConnected),
+    }));
   }
 
   async latest(nodeId: string): Promise<Reading | null> {

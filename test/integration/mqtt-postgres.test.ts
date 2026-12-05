@@ -4,10 +4,15 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { connect, type MqttClient } from "mqtt";
 
 import { createDbClient } from "../../src/infrastructure/db/client.ts";
-import { alerts, nodes, readings } from "../../src/infrastructure/db/schema.ts";
+import { adminUsers, alerts, nodes, readings } from "../../src/infrastructure/db/schema.ts";
 import { createTelemetryStore } from "../../src/infrastructure/db/telemetry-store.ts";
 import { startTelemetryIngestion } from "../../src/infrastructure/mqtt/telemetry-client.ts";
 import { createLogger } from "../../src/infrastructure/logging/logger.ts";
+import { createApp } from "../../src/app.ts";
+import { createAuthServiceForDatabase } from "../../src/modules/auth/service.ts";
+
+import { PgNodesRepository } from "../../src/modules/nodes/pg.ts";
+import { NodesService, NodesConstants } from "../../src/modules/nodes/service.ts";
 import { createIngestReading } from "../../src/modules/readings/ingest-reading.ts";
 import { requireDataAndMqttTestConfig } from "./require-isolated-config.ts";
 
@@ -26,6 +31,19 @@ const { databaseUrl, mqttUrl, backendUsername, backendPassword, nodeId, nodePass
     createIngestReading(store),
     createLogger({ environment: "test", logLevel: "fatal" }),
   ),
+  auth = createAuthServiceForDatabase(dbClient.db),
+  nodesService = new NodesService(new PgNodesRepository(dbClient.db), ingestion.isConnected),
+  app = createApp(
+    auth,
+    nodesService,
+    "http://localhost",
+    false,
+    createLogger({ environment: "test", logLevel: "fatal" }),
+  ),
+  adminUsername = `integration-admin-${crypto.randomUUID()}`,
+  adminPassword = "integration-only-password-long-enough",
+  freshnessNode = `integration-freshness-${crypto.randomUUID()}`,
+  session = { token: "" },
   publisher = connect(mqttUrl, {
     username: nodeId,
     password: nodePassword,
@@ -144,6 +162,25 @@ async function waitForReadings(expected: number) {
 }
 
 // oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
+async function waitForFreshness(
+  readFreshness: () => Promise<string | undefined>,
+  expected: string,
+) {
+  const deadline = Date.now() + 10_000;
+  let actual: string | undefined;
+  while (Date.now() < deadline) {
+    // oxlint-disable-next-line no-await-in-loop -- Freshness changes asynchronously with MQTT and database state.
+    actual = await readFreshness();
+    if (actual === expected) {
+      return;
+    }
+    // oxlint-disable-next-line no-await-in-loop -- Polling uses a bounded deadline for integration I/O.
+    await Bun.sleep(150);
+  }
+  throw new Error(`Timed out waiting for freshness=${expected}; last value was ${actual}`);
+}
+
+// oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
 async function expectReadingCountToStay(expected: number, durationMs: number) {
   const deadline = Date.now() + durationMs;
   while (Date.now() < deadline) {
@@ -160,7 +197,16 @@ async function expectReadingCountToStay(expected: number, durationMs: number) {
 
 describe("MQTT telemetry to PostgreSQL", () => {
   beforeAll(async () => {
+    const passwordHash = await Bun.password.hash(adminPassword, { algorithm: "argon2id" });
+    await dbClient.db.insert(adminUsers).values({ username: adminUsername, passwordHash });
+    // oxlint-disable-next-line one-var -- Login follows persisted admin creation.
+    const login = await auth.login(adminUsername, adminPassword, "127.0.0.1");
+    if (login.kind !== "success") {
+      throw new Error("Could not create integration API session");
+    }
+    session.token = login.token;
     await dbClient.db.insert(nodes).values([
+      { nodeId: freshnessNode, isActive: true },
       { nodeId, isActive: true },
       { nodeId: inactiveNode, isActive: false },
       { nodeId: humidityNode, isActive: true },
@@ -186,6 +232,11 @@ describe("MQTT telemetry to PostgreSQL", () => {
           "Timed out closing MQTT publisher",
         );
       }
+    } catch {}
+    try {
+      await dbClient.db.delete(readings).where(eq(readings.nodeId, freshnessNode));
+      await dbClient.db.delete(nodes).where(eq(nodes.nodeId, freshnessNode));
+      await dbClient.db.delete(adminUsers).where(eq(adminUsers.username, adminUsername));
     } catch {}
     try {
       await dbClient.db
@@ -231,6 +282,54 @@ describe("MQTT telemetry to PostgreSQL", () => {
       await dbClient.client.end();
     } catch {}
   });
+
+  test("exposes freshness over the authenticated API across SUBACK, telemetry, stale, and reconnect", async () => {
+    const request = () =>
+        app.handle(
+          new Request("http://localhost/api/nodes", {
+            headers: { cookie: `session=${session.token}` },
+          }),
+        ),
+      freshness = async () => {
+        const response = await request(),
+          body = (await response.json()) as {
+            items: { nodeId: string; freshness: string }[];
+          };
+        expect(response.status).toBe(200);
+        return body.items.find((item) => item.nodeId === freshnessNode)?.freshness;
+      };
+
+    await Promise.all([waitForConnect(ingestionClient), subscriptionReady]);
+    await waitForFreshness(freshness, "no_telemetry");
+
+    await publish(publisher, `granary/${freshnessNode}/telemetry`, payload(freshnessNode));
+    // oxlint-disable-next-line one-var -- Ingestion polling starts only after the publish completes.
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      // oxlint-disable-next-line no-await-in-loop -- Poll until asynchronous MQTT ingestion is committed.
+      const [saved] = await dbClient.db
+        .select({ nodeId: readings.nodeId })
+        .from(readings)
+        .where(eq(readings.nodeId, freshnessNode));
+      if (saved) {
+        break;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- Polling uses a bounded deadline for integration I/O.
+      await Bun.sleep(50);
+    }
+    await waitForFreshness(freshness, "fresh");
+
+    await dbClient.db
+      .update(nodes)
+      .set({ lastSeenAt: new Date(Date.now() - NodesConstants.telemetryStaleAfterMs - 1) })
+      .where(eq(nodes.nodeId, freshnessNode));
+    await waitForFreshness(freshness, "stale");
+
+    ingestionClient.stream?.destroy();
+    await waitForFreshness(freshness, "unknown");
+    await Promise.all([waitForConnect(ingestionClient), waitForSubscription(ingestionClient)]);
+    await waitForFreshness(freshness, "stale");
+  }, 30_000);
 
   test("persists active telemetry and ignores unknown/inactive nodes", async () => {
     const ingest = createIngestReading(store);

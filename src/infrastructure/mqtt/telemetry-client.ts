@@ -28,11 +28,14 @@ export const startTelemetryIngestion = (
   logger: Logger,
   shutdownTimeoutMs = MQTT_SHUTDOWN_TIMEOUT_MS,
 ) => {
+  client.options.resubscribe = false;
   const queue: QueuedMessage[] = [];
   let stopping = false,
     active = false,
+    brokerConnected = false,
     droppedSinceLog = 0,
     queueFullLogged = false,
+    connectionGeneration = 0,
     stopPromise: Promise<void> | undefined,
     resolveDrain: (() => void) | undefined;
 
@@ -90,14 +93,35 @@ export const startTelemetryIngestion = (
         });
     },
     onConnect = () => {
+      const generation = ++connectionGeneration;
+      brokerConnected = false;
       logger.info({ event: "mqtt.connected" }, "MQTT connected");
-      client.subscribe(TELEMETRY_TOPIC, { qos: 0 }, (error) => {
-        if (error) {
-          logger.error({ event: "mqtt.subscribe_failed" }, "MQTT telemetry subscription failed");
+      client.subscribe(TELEMETRY_TOPIC, { qos: 0 }, (error, granted) => {
+        if (generation !== connectionGeneration) {
+          return;
         }
+        if (
+          error ||
+          !granted ||
+          granted.length !== 1 ||
+          granted[0]?.topic !== TELEMETRY_TOPIC ||
+          granted[0].qos !== 0
+        ) {
+          logger.error({ event: "mqtt.subscribe_failed" }, "MQTT telemetry subscription failed");
+          return;
+        }
+        brokerConnected = true;
       });
     },
-    onReconnect = () => logger.info({ event: "mqtt.reconnecting" }, "MQTT reconnecting"),
+    onReconnect = () => {
+      connectionGeneration++;
+      brokerConnected = false;
+      logger.info({ event: "mqtt.reconnecting" }, "MQTT reconnecting");
+    },
+    onUnavailable = () => {
+      connectionGeneration++;
+      brokerConnected = false;
+    },
     onError = (_error: Error) =>
       logger.error({ event: "mqtt.connection_error" }, "MQTT connection error"),
     onMessage = (topic: string, payload: Buffer) => {
@@ -124,16 +148,23 @@ export const startTelemetryIngestion = (
   client.on("connect", onConnect);
   client.on("reconnect", onReconnect);
   client.on("error", onError);
+  client.on("offline", onUnavailable);
+  client.on("close", onUnavailable);
   client.on("message", onMessage);
 
   return {
+    isConnected: () => brokerConnected,
     async stop() {
       if (stopPromise) {
         return stopPromise;
       }
       stopping = true;
+      connectionGeneration++;
+      brokerConnected = false;
       client.removeListener("connect", onConnect);
       client.removeListener("reconnect", onReconnect);
+      client.removeListener("offline", onUnavailable);
+      client.removeListener("close", onUnavailable);
       client.removeListener("message", onMessage);
       stopPromise = (async () => {
         let timedOut = false;
