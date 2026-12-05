@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { app } from "../../../src/app.ts";
+import { app, createApp } from "../../../src/app.ts";
 
 describe("GET /api/health", () => {
   test("returns an OK liveness response", async () => {
@@ -10,6 +10,27 @@ describe("GET /api/health", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
     expect(await response.json()).toEqual({ status: "ok" });
+  });
+
+  test("composes auth routes with the configured origin", async () => {
+    const composed = createApp(
+      {
+        login: async () => ({ kind: "invalid" as const }),
+        current: async () => null,
+        logout: async () => undefined,
+      } as never,
+      "https://iot.example",
+      true,
+    );
+    expect(
+      (await composed.handle(new Request("https://iot.example/api/auth/me")))
+        .status,
+    ).toBe(401);
+    expect(
+      await (
+        await composed.handle(new Request("https://iot.example/api/health"))
+      ).json(),
+    ).toEqual({ status: "ok" });
   });
 
   test("returns not found for an unknown route", async () => {

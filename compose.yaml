@@ -10,6 +10,7 @@ x-backend: &backend
     NODE_ENV: development
     LOG_LEVEL: ${LOG_LEVEL:-info}
     PORT: "3000"
+    AUTH_ORIGIN: ${AUTH_ORIGIN:?Set AUTH_ORIGIN, e.g. http://localhost:3000}
   networks:
     - backend
 
