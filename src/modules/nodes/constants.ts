@@ -5,4 +5,6 @@ export const NodesConstants = {
   },
 
   cursorVersion: 1,
+  telemetryIntervalMs: 10_000,
+  telemetryStaleAfterMs: 30_000,
 } as const;

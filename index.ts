@@ -86,7 +86,10 @@ const start = async () => {
     });
     // oxlint-disable-next-line one-var -- Auth and node services are separate startup dependencies.
     const auth = createAuthServiceForDatabase(database.db),
-      nodes = new NodesService(new PgNodesRepository(database.db)),
+      nodes = new NodesService(
+        new PgNodesRepository(database.db),
+        () => mqtt?.isConnected() ?? false,
+      ),
       alerts = new AlertsService(new PgAlertsRepository(database.db));
     server = createApp(
       auth,
