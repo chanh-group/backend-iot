@@ -5,6 +5,7 @@
   "private": true,
   "scripts": {
     "test": "bun test test/unit --coverage",
+    "test:integration:auth": "bun --config=test/integration/bunfig.toml test test/integration/auth-postgres.test.ts",
     "typecheck": "bun check",
     "fmt": "bun fmt",
     "lint": "oxlint --deny-warnings src index.ts scripts test",

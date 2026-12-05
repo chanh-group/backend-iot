@@ -91,6 +91,21 @@ bun run fmt --check
 bun run lint
 ```
 
+Run PostgreSQL auth integration tests separately against a migrated, isolated
+`*_test` database. The isolated flag is an explicit safety confirmation; the test
+also refuses database names without the `_test` suffix:
+
+```bash
+export DATABASE_URL='postgres://<user>:<password>@localhost:5432/<database>_test'
+export AUTH_TEST_DATABASE_URL="$DATABASE_URL"
+export AUTH_TEST_DATABASE_ISOLATED=true
+bunx drizzle-kit migrate
+bun run test:integration:auth
+```
+
+This integration script uses its own Bun config without coverage. `bun run test`
+continues to run unit tests with the 86% line and function coverage thresholds.
+
 This project was created using `bun init` in Bun v1.4.5. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
 
 ## Local Docker development
