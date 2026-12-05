@@ -191,7 +191,7 @@ describe("MQTT telemetry to PostgreSQL", () => {
     await waitForReadings(1);
 
     for (const nodeId of [unknownNode, inactiveNode]) {
-      expect(
+      await expect(
         ingest(
           `granary/${nodeId}/telemetry`,
           Buffer.from(payload(nodeId)),
