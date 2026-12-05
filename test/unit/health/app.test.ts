@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { Writable } from "node:stream";
 import { app, createApp } from "../../../src/app.ts";
+import { createLogger } from "../../../src/infrastructure/logging/logger.ts";
 
 describe("GET /api/health", () => {
   test("returns an OK liveness response", async () => {
@@ -50,5 +52,111 @@ describe("GET /api/health", () => {
     );
 
     expect(response.status).toBe(404);
+  });
+
+  test("preserves validation and internal error statuses", async () => {
+    const composed = createApp(
+      {
+        login: async () => ({ kind: "invalid" as const }),
+        current: async () => {
+          throw new Error("private error");
+        },
+        logout: async () => undefined,
+      } as never,
+      {
+        list: async () => [],
+        latest: async () => null,
+        history: async () => [],
+        exists: async () => false,
+      } as never,
+      "https://iot.example",
+      true,
+    );
+    const invalid = await composed.handle(
+      new Request("https://iot.example/api/auth/login", {
+        method: "POST",
+        headers: {
+          origin: "https://iot.example",
+          "content-type": "application/json",
+        },
+        body: "{}",
+      }),
+    );
+    const internal = await composed.handle(
+      new Request("https://iot.example/api/auth/me"),
+    );
+    expect(invalid.status).toBe(400);
+    expect(internal.status).toBe(500);
+    expect(internal.headers.get("X-Request-Id")).toBeTruthy();
+  });
+
+  test("assigns internal request IDs and logs one allowlisted completion per concurrent request", async () => {
+    let output = "";
+    const logger = createLogger(
+      { environment: "test", logLevel: "info" },
+      new Writable({
+        write(chunk, _encoding, callback) {
+          output += chunk.toString();
+          callback();
+        },
+      }),
+    );
+    const composed = createApp(
+      {
+        login: async () => ({ kind: "invalid" as const }),
+        current: async () => null,
+        logout: async () => undefined,
+      } as never,
+      {
+        list: async () => [],
+        latest: async () => null,
+        history: async () => [],
+        exists: async () => false,
+      } as never,
+      "https://iot.example",
+      true,
+      logger,
+    );
+    const [health, unauthorized] = await Promise.all([
+      composed.handle(
+        new Request("https://iot.example/api/health?token=query-secret", {
+          headers: {
+            "X-Request-Id": "caller-id",
+            cookie: "session=cookie-secret",
+          },
+        }),
+      ),
+      composed.handle(
+        new Request("https://iot.example/api/auth/me", {
+          headers: { cookie: "session=other-secret" },
+        }),
+      ),
+    ]);
+    const ids = [
+      health.headers.get("X-Request-Id"),
+      unauthorized.headers.get("X-Request-Id"),
+    ];
+    expect(ids.every((id) => !!id && id !== "caller-id")).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    expect(unauthorized.status).toBe(401);
+    await new Promise<void>((resolve) =>
+      logger.flush(() => setTimeout(resolve, 0)),
+    );
+    const lines = output
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(lines).toHaveLength(2);
+    expect(lines.map((line) => line.statusCode).sort()).toEqual([200, 401]);
+    expect(lines.map((line) => line.requestId).sort()).toEqual(ids.sort());
+    expect(
+      lines.every(
+        (line) =>
+          line.event === "http.request.completed" && line.durationMs >= 0,
+      ),
+    ).toBe(true);
+    expect(output).not.toContain("query-secret");
+    expect(output).not.toContain("cookie-secret");
+    expect(output).not.toContain("token=");
   });
 });

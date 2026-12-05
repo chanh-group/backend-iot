@@ -6,19 +6,11 @@ import {
   adminUsers,
 } from "../../src/infrastructure/db/schema.ts";
 import { createAuthServiceForDatabase } from "../../src/modules/auth/service.ts";
+import { requireAuthTestDatabase } from "./require-isolated-config.ts";
 
-const url = Bun.env.AUTH_TEST_DATABASE_URL;
-if (
-  url &&
-  (Bun.env.AUTH_TEST_DATABASE_ISOLATED !== "true" ||
-    !new URL(url).pathname.slice(1).endsWith("_test"))
-) {
-  throw new Error(
-    "Refusing auth integration test without isolated *_test database confirmation",
-  );
-}
+const url = requireAuthTestDatabase();
 
-describe.skipIf(!url)("admin auth with PostgreSQL", () => {
+describe("admin auth with PostgreSQL", () => {
   const database = createDbClient(url!);
   const auth = createAuthServiceForDatabase(database.db);
   const username = `auth-test-${crypto.randomUUID()}`;

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { nodesRoutes } from "../../../src/modules/nodes/handle.ts";
 import { NodesService } from "../../../src/modules/nodes/service.ts";
+import { Value } from "@sinclair/typebox/value";
+import { NodesRequestDto } from "../../../src/modules/nodes/dto/request.ts";
 
 const reading = {
   id: 9007199254740993n,
@@ -60,6 +62,18 @@ const get = (path: string, cookie?: string) =>
   );
 
 describe("node HTTP routes", () => {
+  test("encodes decoded reading dates as UTC ISO strings", () => {
+    expect(
+      Value.Encode(NodesRequestDto.ReadingsQuery, {
+        from: new Date("2026-01-01T00:00:00Z"),
+        to: new Date("2026-01-02T00:00:00Z"),
+      }),
+    ).toMatchObject({
+      from: "2026-01-01T00:00:00.000Z",
+      to: "2026-01-02T00:00:00.000Z",
+    });
+  });
+
   test("requires a valid current admin session on every route", async () => {
     expect((await get("/api/nodes")).status).toBe(401);
     expect((await get("/api/nodes", "invalid")).status).toBe(401);
@@ -154,18 +168,36 @@ describe("node HTTP routes", () => {
         .status,
     ).toBe(400);
     expect(
+      (await get("/api/nodes/n1/readings?from=2026-01-01T00:00:00Z", "valid"))
+        .status,
+    ).toBe(400);
+    expect(
+      (await get(base.replace("2026-01-02", "2026-01-01"), "valid")).status,
+    ).toBe(400);
+    expect(
       (await get(base.replace("2026-01-02", "2025-12-31"), "valid")).status,
     ).toBe(400);
     expect((await get(`${base}&limit=501`, "valid")).status).toBe(400);
     expect((await get(`${base}&limit=1e2`, "valid")).status).toBe(400);
-    expect(
-      (
-        await get(
-          base.replace("2026-01-01T00:00:00Z", "2026-01-01T00:00:00+01:00"),
-          "valid",
-        )
-      ).status,
-    ).toBe(400);
+    for (const invalid of [
+      "2026-02-30T00:00:00Z",
+      "2026-01-01T00:00:00+01:00",
+      "2026-01-01T00:00:00.1234Z",
+      "not-a-date",
+    ]) {
+      const invalidFrom = await get(
+        base.replace("2026-01-01T00:00:00Z", invalid),
+        "valid",
+      );
+      const invalidTo = await get(
+        base.replace("2026-01-02T00:00:00Z", invalid),
+        "valid",
+      );
+      expect(invalidFrom.status).toBe(400);
+      expect(await invalidFrom.json()).toEqual({ error: "invalid_request" });
+      expect(invalidTo.status).toBe(400);
+      expect(await invalidTo.json()).toEqual({ error: "invalid_request" });
+    }
     expect((await get(base, "valid")).status).toBe(200);
     expect(historyCall[3]).toBe(101);
   });

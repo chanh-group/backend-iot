@@ -1,7 +1,6 @@
 import { Elysia, t } from "elysia";
 import { NodesConstants } from "./constants.ts";
 import { decodeReadingCursor, NodesService } from "./service.ts";
-import { isUtcIsoDateTime } from "./utc-cursor.ts";
 import { NodesRequestDto } from "./dto/request.ts";
 import { NodesResponseDto } from "./dto/response.ts";
 import { toReadingDto } from "./dto/readings.ts";
@@ -31,8 +30,12 @@ export const nodesRoutes = (
       if (!user) return status(401, { error: "unauthorized" });
       if (user.role !== "admin") return status(403, { error: "forbidden" });
     })
-    .onError(({ code, status }) => {
-      if (code === "VALIDATION")
+    .onError(({ code, error, status }) => {
+      if (
+        code === "VALIDATION" ||
+        (code === "UNKNOWN" &&
+          error instanceof NodesRequestDto.InvalidUtcDateTime)
+      )
         return status(400, { error: "invalid_request" });
       return status(500, { error: "internal_error" });
     })
@@ -65,11 +68,7 @@ export const nodesRoutes = (
     .get(
       "/api/nodes/:id/readings",
       async ({ params, query, status }) => {
-        if (!isUtcIsoDateTime(query.from) || !isUtcIsoDateTime(query.to))
-          return status(400, { error: "invalid_request" });
-        const from = new Date(query.from);
-        const to = new Date(query.to);
-        if (from >= to) return status(400, { error: "invalid_request" });
+        const { from, to } = query;
         const limit =
           query.limit === undefined
             ? NodesConstants.policy.defaultLimit
@@ -89,6 +88,10 @@ export const nodesRoutes = (
       {
         params: NodesRequestDto.NodeParams,
         query: NodesRequestDto.ReadingsQuery,
+        beforeHandle({ query, status }) {
+          if (query.from >= query.to)
+            return status(400, { error: "invalid_request" });
+        },
         cookie,
         response: {
           200: NodesResponseDto.ReadingsPage,

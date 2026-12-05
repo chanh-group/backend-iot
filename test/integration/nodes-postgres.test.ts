@@ -3,15 +3,11 @@ import { eq, sql } from "drizzle-orm";
 import { createDbClient } from "../../src/infrastructure/db/client.ts";
 import { nodes, readings } from "../../src/infrastructure/db/schema.ts";
 import { PgNodesRepository } from "../../src/modules/nodes/pg.ts";
+import { requireDataTestDatabase } from "./require-isolated-config.ts";
 
-const databaseUrl = Bun.env.TEST_DATABASE_URL;
-const isolated =
-  Bun.env.TEST_DATABASE_ISOLATED === "true" &&
-  Bun.env.TEST_DATABASE_MIGRATED === "true" &&
-  databaseUrl &&
-  new URL(databaseUrl).pathname.slice(1).endsWith("_test");
+const databaseUrl = requireDataTestDatabase();
 
-describe.skipIf(!isolated)("node repository PostgreSQL", () => {
+describe("node repository PostgreSQL", () => {
   const dbClient = createDbClient(databaseUrl!);
   const repository = new PgNodesRepository(dbClient.db);
   const activeId = `repository-active-${crypto.randomUUID()}`;

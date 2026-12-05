@@ -4,8 +4,11 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "bun test test/unit --coverage",
+    "test": "bun test test/unit --coverage && bun run coverage:inventory",
+    "coverage:inventory": "bun run scripts/coverage-inventory.ts",
     "test:integration:auth": "bun --config=test/integration/bunfig.toml test test/integration/auth-postgres.test.ts",
+    "test:integration:nodes": "bun --config=test/integration/bunfig.toml test test/integration/nodes-postgres.test.ts",
+    "test:integration:mqtt": "bun --config=test/integration/bunfig.toml test test/integration/mqtt-postgres.test.ts",
     "typecheck": "bun check",
     "fmt": "bun fmt",
     "lint": "oxlint --deny-warnings src index.ts scripts test",

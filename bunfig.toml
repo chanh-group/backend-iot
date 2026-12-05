@@ -1,4 +1,5 @@
 [test]
 coverage = true
-coverageReporter = ["text"]
+coverageReporter = ["text", "lcov"]
+coveragePathIgnorePatterns = ["scripts/coverage-inventory.ts"]
 coverageThreshold = { lines = 0.86, functions = 0.86 }
