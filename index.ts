@@ -6,6 +6,8 @@ import { loadConfig } from "./src/config.ts";
 import { createIngestReading } from "./src/modules/readings/ingest-reading.ts";
 import { createApp } from "./src/app.ts";
 import { createAuthServiceForDatabase } from "./src/modules/auth/service.ts";
+import { PgNodesRepository } from "./src/modules/nodes/pg.ts";
+import { NodesService } from "./src/modules/nodes/service.ts";
 
 async function start() {
   const config = loadConfig();
@@ -77,8 +79,10 @@ async function start() {
       log: () => {},
     });
     const auth = createAuthServiceForDatabase(database.db);
+    const nodes = new NodesService(new PgNodesRepository(database.db));
     server = createApp(
       auth,
+      nodes,
       config.authOrigin,
       config.environment === "production",
     ).listen(config.port);
