@@ -1,11 +1,8 @@
-export const nodesPolicy = {
-  defaultLimit: 100,
-  maxLimit: 500,
-} as const;
+export const NodesConstants = {
+  policy: {
+    defaultLimit: 100,
+    maxLimit: 500,
+  },
 
-export const nodesCookie = {
-  production: "__Host-session",
-  development: "session",
+  cursorVersion: 1,
 } as const;
-
-export const nodesCursorVersion = 1;

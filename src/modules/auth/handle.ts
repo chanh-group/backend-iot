@@ -1,5 +1,7 @@
 import { Elysia, t } from "elysia";
-import { authCookie, authPolicy } from "./constants.ts";
+import { AuthConstants } from "./constants.ts";
+import { AuthRequestDto } from "./dto/request.ts";
+import { AuthResponseDto } from "./dto/response.ts";
 import type { AuthService } from "./service.ts";
 
 export const authRoutes = (
@@ -8,83 +10,88 @@ export const authRoutes = (
   secure: boolean,
 ) => {
   const cookieName = secure
-    ? ("__Host-session" as const)
-    : ("session" as const);
-  const options = { ...authCookie, secure };
+    ? AuthConstants.cookieName.production
+    : AuthConstants.cookieName.development;
+  const options = { ...AuthConstants.cookie, secure };
   const cookie = t.Cookie({ [cookieName]: t.Optional(t.String()) }, options);
   const rejectCrossSite = (request: Request) =>
     request.headers.get("origin") !== origin ||
     request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
       "application/json";
   return new Elysia({ name: "auth-routes" })
-    .onError(({ code, set }) => {
-      if (code === "VALIDATION") {
-        set.status = 400;
-        return { error: "invalid_request" };
-      }
-      set.status = 500;
-      return { error: "internal_error" };
+    .onError(({ code, status }) => {
+      if (code === "VALIDATION")
+        return status(400, { error: "invalid_request" });
+      return status(500, { error: "internal_error" });
     })
     .post(
       "/api/auth/login",
-      async ({ body, cookie, request, server, set }) => {
-        if (rejectCrossSite(request)) {
-          set.status = 403;
-          return { error: "forbidden" };
-        }
+      async ({ body, cookie, request, server, status }) => {
+        if (rejectCrossSite(request))
+          return status(403, { error: "forbidden" });
         const ip = server?.requestIP(request)?.address;
-        if (!ip) {
-          set.status = 503;
-          return { error: "login_unavailable" };
-        }
+        if (!ip) return status(503, { error: "login_unavailable" });
         const result = await auth.login(body.username, body.password, ip);
-        if (result.kind === "limited") {
-          set.status = 429;
-          return { error: "too_many_attempts" };
-        }
-        if (result.kind === "invalid") {
-          set.status = 401;
-          return { error: "invalid_credentials" };
-        }
+        if (result.kind === "limited")
+          return status(429, { error: "too_many_attempts" });
+        if (result.kind === "invalid")
+          return status(401, { error: "invalid_credentials" });
         await auth.logout(cookie[cookieName]?.value);
         cookie[cookieName]!.set({
           ...options,
           value: result.token,
-          maxAge: authPolicy.sessionSeconds,
+          maxAge: AuthConstants.policy.sessionSeconds,
         });
         return { user: result.user };
       },
       {
-        body: t.Object({
-          username: t.String({ minLength: 1, maxLength: 128 }),
-          password: t.String({ minLength: 1, maxLength: 256 }),
-        }),
+        body: AuthRequestDto.Login,
         cookie,
+        response: {
+          200: AuthResponseDto.Login,
+          400: AuthResponseDto.Error,
+          401: AuthResponseDto.Error,
+          403: AuthResponseDto.Error,
+          429: AuthResponseDto.Error,
+          500: AuthResponseDto.Error,
+          503: AuthResponseDto.Error,
+        },
       },
     )
     .get(
       "/api/auth/me",
-      async ({ cookie, set }) => {
+      async ({ cookie, status }) => {
         const user = await auth.current(cookie[cookieName]?.value);
-        if (!user) {
-          set.status = 401;
-          return { error: "unauthorized" };
-        }
+        if (!user) return status(401, { error: "unauthorized" });
         return { user };
       },
-      { cookie },
+      {
+        cookie,
+        response: {
+          200: AuthResponseDto.Me,
+          401: AuthResponseDto.Error,
+          500: AuthResponseDto.Error,
+        },
+      },
     )
     .post(
       "/api/auth/logout",
-      async ({ cookie, request, set }) => {
-        if (rejectCrossSite(request)) {
-          set.status = 403;
-          return { error: "forbidden" };
-        }
+      async ({ cookie, request, status }) => {
+        if (rejectCrossSite(request))
+          return status(403, { error: "forbidden" });
         await auth.logout(cookie[cookieName]?.value);
         cookie[cookieName]!.set({ ...options, value: "", maxAge: 0 });
-        return { status: "ok" };
+        return { status: "ok" as const };
       },
-      { body: t.Object({}), cookie },
+      {
+        body: AuthRequestDto.Logout,
+        cookie,
+        response: {
+          200: AuthResponseDto.Logout,
+          400: AuthResponseDto.Error,
+          403: AuthResponseDto.Error,
+          500: AuthResponseDto.Error,
+        },
+      },
     );
 };

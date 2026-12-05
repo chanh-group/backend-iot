@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { authPolicy } from "./constants.ts";
+import { AuthConstants } from "./constants.ts";
 import { AuthPg } from "./pg.ts";
 import type { AuthRepository } from "./repository.ts";
 
@@ -24,25 +24,25 @@ export class AuthService {
         [string, Attempt] | undefined;
       if (
         !oldest ||
-        oldest[1].startedAt > now - authPolicy.windowMs ||
+        oldest[1].startedAt > now - AuthConstants.policy.windowMs ||
         oldest[1].inFlight > 0
       )
         break;
       this.attempts.delete(oldest[0]);
     }
     const previous = this.attempts.get(ip);
-    if (previous && previous.startedAt <= now - authPolicy.windowMs)
+    if (previous && previous.startedAt <= now - AuthConstants.policy.windowMs)
       this.attempts.delete(ip);
     if (
       previous &&
-      previous.startedAt > now - authPolicy.windowMs &&
-      previous.failures + previous.inFlight >= authPolicy.maxFailures
+      previous.startedAt > now - AuthConstants.policy.windowMs &&
+      previous.failures + previous.inFlight >= AuthConstants.policy.maxFailures
     )
       return { kind: "limited" as const };
-    if (!previous && this.attempts.size >= authPolicy.maxTrackedIps)
+    if (!previous && this.attempts.size >= AuthConstants.policy.maxTrackedIps)
       return { kind: "limited" as const };
     const entry =
-      previous && previous.startedAt > now - authPolicy.windowMs
+      previous && previous.startedAt > now - AuthConstants.policy.windowMs
         ? previous
         : { failures: 0, inFlight: 0, startedAt: now };
     entry.inFlight += 1;
@@ -62,7 +62,7 @@ export class AuthService {
       await this.repository.createSession(
         user.id,
         hash(token),
-        new Date(now + authPolicy.sessionMs),
+        new Date(now + AuthConstants.policy.sessionMs),
       );
       entry.failures = 0;
       return {
