@@ -1,28 +1,24 @@
 import { Elysia, t } from "elysia";
-import { nodesCookie, nodesPolicy } from "./constants.ts";
-import { NodesService, decodeReadingCursor } from "./service.ts";
+import { NodesConstants } from "./constants.ts";
+import { decodeReadingCursor, NodesService } from "./service.ts";
+import { isUtcIsoDateTime } from "./utc-cursor.ts";
+import { NodesRequestDto } from "./dto/request.ts";
+import { NodesResponseDto } from "./dto/response.ts";
 import { toReadingDto } from "./dto/readings.ts";
+import { AuthConstants } from "../auth/constants.ts";
 import type { AuthService } from "../auth/service.ts";
-
-const utcIso = (value: string) => {
-  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value))
-    return false;
-  const date = new Date(value);
-  return (
-    !Number.isNaN(date.getTime()) &&
-    date.toISOString().slice(0, 19) === value.slice(0, 19)
-  );
-};
 
 export const nodesRoutes = (
   nodes: NodesService,
   auth: AuthService,
   secure: boolean,
 ) => {
-  const cookieName = secure ? nodesCookie.production : nodesCookie.development;
+  const cookieName = secure
+    ? AuthConstants.cookieName.production
+    : AuthConstants.cookieName.development;
   const cookie = t.Cookie({ [cookieName]: t.Optional(t.String()) });
   return new Elysia({ name: "node-readings-routes" })
-    .onBeforeHandle(async ({ cookie: cookies, set }) => {
+    .onBeforeHandle(async ({ cookie: cookies, status }) => {
       let user;
       try {
         const session = (
@@ -30,25 +26,15 @@ export const nodesRoutes = (
         )[cookieName];
         user = await auth.current(session?.value);
       } catch {
-        set.status = 500;
-        return { error: "internal_error" };
+        return status(500, { error: "internal_error" });
       }
-      if (!user) {
-        set.status = 401;
-        return { error: "unauthorized" };
-      }
-      if (user.role !== "admin") {
-        set.status = 403;
-        return { error: "forbidden" };
-      }
+      if (!user) return status(401, { error: "unauthorized" });
+      if (user.role !== "admin") return status(403, { error: "forbidden" });
     })
-    .onError(({ code, set }) => {
-      if (code === "VALIDATION") {
-        set.status = 400;
-        return { error: "invalid_request" };
-      }
-      set.status = 500;
-      return { error: "internal_error" };
+    .onError(({ code, status }) => {
+      if (code === "VALIDATION")
+        return status(400, { error: "invalid_request" });
+      return status(500, { error: "internal_error" });
     })
     .get(
       "/api/nodes",
@@ -62,64 +48,53 @@ export const nodesRoutes = (
     )
     .get(
       "/api/nodes/:id/latest",
-      async ({ params, set }) => {
+      async ({ params, status }) => {
         const reading = await nodes.latest(params.id);
-        if (!reading) {
-          set.status = 404;
-          return { error: "not_found" };
-        }
+        if (!reading) return status(404, { error: "not_found" });
         return { item: toReadingDto(reading) };
       },
       {
-        params: t.Object({ id: t.String({ minLength: 1, maxLength: 128 }) }),
+        params: NodesRequestDto.NodeParams,
         cookie,
+        response: {
+          200: t.Object({ item: NodesResponseDto.Reading }),
+          404: NodesResponseDto.Error,
+        },
       },
     )
     .get(
       "/api/nodes/:id/readings",
-      async ({ params, query, set }) => {
-        if (!utcIso(query.from) || !utcIso(query.to)) {
-          set.status = 400;
-          return { error: "invalid_request" };
-        }
+      async ({ params, query, status }) => {
+        if (!isUtcIsoDateTime(query.from) || !isUtcIsoDateTime(query.to))
+          return status(400, { error: "invalid_request" });
         const from = new Date(query.from);
         const to = new Date(query.to);
-        if (from >= to) {
-          set.status = 400;
-          return { error: "invalid_request" };
-        }
+        if (from >= to) return status(400, { error: "invalid_request" });
         const limit =
           query.limit === undefined
-            ? nodesPolicy.defaultLimit
+            ? NodesConstants.policy.defaultLimit
             : Number(query.limit);
         if (
           !Number.isInteger(limit) ||
           limit < 1 ||
-          limit > nodesPolicy.maxLimit
-        ) {
-          set.status = 400;
-          return { error: "invalid_request" };
-        }
+          limit > NodesConstants.policy.maxLimit
+        )
+          return status(400, { error: "invalid_request" });
         const cursor = decodeReadingCursor(query.cursor, params.id, from, to);
-        if (cursor === null) {
-          set.status = 400;
-          return { error: "invalid_cursor" };
-        }
-        if (!(await nodes.exists(params.id))) {
-          set.status = 404;
-          return { error: "not_found" };
-        }
+        if (cursor === null) return status(400, { error: "invalid_cursor" });
+        if (!(await nodes.exists(params.id)))
+          return status(404, { error: "not_found" });
         return nodes.history(params.id, from, to, limit, cursor);
       },
       {
-        params: t.Object({ id: t.String({ minLength: 1, maxLength: 128 }) }),
-        query: t.Object({
-          from: t.String({ minLength: 1 }),
-          to: t.String({ minLength: 1 }),
-          limit: t.Optional(t.String({ pattern: "^[0-9]+$" })),
-          cursor: t.Optional(t.String({ minLength: 1, maxLength: 2048 })),
-        }),
+        params: NodesRequestDto.NodeParams,
+        query: NodesRequestDto.ReadingsQuery,
         cookie,
+        response: {
+          200: NodesResponseDto.ReadingsPage,
+          400: NodesResponseDto.Error,
+          404: NodesResponseDto.Error,
+        },
       },
     );
 };

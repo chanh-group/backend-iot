@@ -158,6 +158,14 @@ describe("node HTTP routes", () => {
     ).toBe(400);
     expect((await get(`${base}&limit=501`, "valid")).status).toBe(400);
     expect((await get(`${base}&limit=1e2`, "valid")).status).toBe(400);
+    expect(
+      (
+        await get(
+          base.replace("2026-01-01T00:00:00Z", "2026-01-01T00:00:00+01:00"),
+          "valid",
+        )
+      ).status,
+    ).toBe(400);
     expect((await get(base, "valid")).status).toBe(200);
     expect(historyCall[3]).toBe(101);
   });
