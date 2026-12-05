@@ -12,18 +12,14 @@ import {
 import type { IngestReadingResult } from "../../../src/modules/readings/ingest-reading.ts";
 
 class FakeMqttClient extends EventEmitter {
-  subscriptions: Array<{ topic: string; options: { qos: 0 } }> = [];
+  subscriptions: { topic: string; options: { qos: 0 } }[] = [];
   ended = false;
   endForce?: boolean;
   endCallback?: () => void;
-  endCalls: Array<{ force: boolean; callback: () => void }> = [];
+  endCalls: { force: boolean; callback: () => void }[] = [];
   subscribeError?: Error;
 
-  subscribe(
-    topic: string,
-    options: { qos: 0 },
-    callback: (error?: Error | null) => void,
-  ) {
+  subscribe(topic: string, options: { qos: 0 }, callback: (error?: Error | null) => void) {
     this.subscriptions.push({ topic, options });
     callback(this.subscribeError);
   }
@@ -44,24 +40,25 @@ class FakeMqttClient extends EventEmitter {
   }
 }
 
+// oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
 function createLogger() {
-  const lines: string[] = [];
-  const stream = new Writable({
-    write(chunk, _encoding, callback) {
-      lines.push(chunk.toString());
-      callback();
-    },
-  });
+  const lines: string[] = [],
+    stream = new Writable({
+      write(chunk, _encoding, callback) {
+        lines.push(chunk.toString());
+        callback();
+      },
+    });
   return { logger: pino({ level: "trace" }, stream), lines };
 }
 
-const saved: IngestReadingResult = { status: "saved", receivedAt: new Date(0) };
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const saved: IngestReadingResult = { status: "saved", receivedAt: new Date(0) },
+  tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("MQTT telemetry ingestion", () => {
   test("subscribes on connect and reconnect and reports connection events", () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger();
     startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
     client.emit("connect");
     client.emit("reconnect");
@@ -74,12 +71,13 @@ describe("MQTT telemetry ingestion", () => {
   });
 
   test("reports subscribe and broker errors without logging secret-bearing error text", () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger();
     client.subscribeError = new Error("mqtt://user:password@broker");
     startTelemetryIngestion(client.asMqttClient(), async () => saved, logger);
     client.emit("connect");
     client.emit("error", new Error("mqtt://user:password@broker"));
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const output = lines.join("");
     expect(output).toContain("mqtt.subscribe_failed");
     expect(output).toContain("mqtt.connection_error");
@@ -87,9 +85,9 @@ describe("MQTT telemetry ingestion", () => {
   });
 
   test("ingests matching telemetry and ignores other topics", async () => {
-    const client = new FakeMqttClient();
-    const { logger } = createLogger();
-    const received: string[] = [];
+    const client = new FakeMqttClient(),
+      { logger } = createLogger(),
+      received: string[] = [];
     startTelemetryIngestion(
       client.asMqttClient(),
       async (topic) => {
@@ -105,8 +103,8 @@ describe("MQTT telemetry ingestion", () => {
   });
 
   test("logs rejected telemetry and inactive-node outcomes", async () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger();
     let calls = 0;
     startTelemetryIngestion(
       client.asMqttClient(),
@@ -124,91 +122,108 @@ describe("MQTT telemetry ingestion", () => {
   });
 
   test("bounds the waiting queue, logs the number dropped and drains accepted work on stop", async () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger();
     let release!: () => void;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     let ingested = 0;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const adapter = startTelemetryIngestion(
       client.asMqttClient(),
       async () => {
         ingested++;
-        if (ingested === 1) await gate;
+        if (ingested === 1) {
+          await gate;
+        }
         return saved;
       },
       logger,
     );
     client.emitMessage("granary/a/telemetry");
-    for (let i = 0; i < MAX_QUEUED_TELEMETRY + 2; i++)
+    for (let i = 0; i < MAX_QUEUED_TELEMETRY + 2; i++) {
       client.emitMessage("granary/a/telemetry");
+    }
     expect(lines.join("")).toContain("mqtt.telemetry.queue_full");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const stopping = adapter.stop();
     release();
     await tick();
     client.endCallback?.();
     await stopping;
     expect(ingested).toBe(MAX_QUEUED_TELEMETRY + 1);
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const dropEvents = lines
       .map((line) => JSON.parse(line))
       .filter(
         (line) =>
-          line.event === "mqtt.telemetry.queue_full" ||
-          line.event === "mqtt.telemetry.dropped",
+          line.event === "mqtt.telemetry.queue_full" || line.event === "mqtt.telemetry.dropped",
       );
-    expect(
-      dropEvents.reduce((total, event) => total + event.droppedCount, 0),
-    ).toBe(2);
+    expect(dropEvents.reduce((total, event) => total + event.droppedCount, 0)).toBe(2);
     expect(client.ended).toBe(true);
     expect(client.listenerCount("error")).toBe(0);
   });
 
   test("preserves the MQTT receive timestamp while a message waits in the queue", async () => {
-    const client = new FakeMqttClient();
-    const { logger } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger } = createLogger();
     let release!: () => void;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const receiveWindows: Array<[number, number]> = [];
-    const receivedAt: Date[] = [];
+        release = resolve;
+      }),
+      receiveWindows: [number, number][] = [],
+      receivedAt: Date[] = [];
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     let calls = 0;
     startTelemetryIngestion(
       client.asMqttClient(),
       async (_topic, _payload, timestamp) => {
         receivedAt.push(timestamp);
         calls++;
-        if (calls === 1) await gate;
+        if (calls === 1) {
+          await gate;
+        }
         return saved;
       },
       logger,
     );
     client.emitMessage("granary/a/telemetry");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const before = Date.now();
     client.emitMessage("granary/a/telemetry");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const after = Date.now();
     receiveWindows.push([before, after]);
     await new Promise((resolve) => setTimeout(resolve, 10));
     release();
     await tick();
     expect(receivedAt).toHaveLength(2);
-    expect(receivedAt[1]!.getTime()).toBeGreaterThanOrEqual(
-      receiveWindows[0]![0],
-    );
-    expect(receivedAt[1]!.getTime()).toBeLessThanOrEqual(receiveWindows[0]![1]);
+    // oxlint-disable-next-line one-var, prefer-destructuring -- Separate declarations preserve test setup/act/assert phases. Explicit indexing clarifies the selected result position.
+    const queuedTimestamp = receivedAt[1],
+      // oxlint-disable-next-line prefer-destructuring -- Explicit indexing clarifies the selected result position.
+      receiveWindow = receiveWindows[0];
+    if (!queuedTimestamp || !receiveWindow) {
+      throw new Error("Expected queued timestamp and receive window");
+    }
+    expect(queuedTimestamp.getTime()).toBeGreaterThanOrEqual(receiveWindow[0]);
+    expect(queuedTimestamp.getTime()).toBeLessThanOrEqual(receiveWindow[1]);
   });
 
   test("forces MQTT shutdown after the drain timeout and logs the timeout", async () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
-    const adapter = startTelemetryIngestion(
-      client.asMqttClient(),
-      () => new Promise(() => {}),
-      logger,
-      5,
-    );
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger(),
+      adapter = startTelemetryIngestion(
+        client.asMqttClient(),
+        () => new Promise(() => {}),
+        logger,
+        5,
+      );
     client.emitMessage("granary/a/telemetry");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const stopping = adapter.stop();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(client.endForce).toBe(true);
@@ -218,37 +233,38 @@ describe("MQTT telemetry ingestion", () => {
   });
 
   test("forces close after end timeout and retains the error listener until forced close", async () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
-    const adapter = startTelemetryIngestion(
-      client.asMqttClient(),
-      async () => saved,
-      logger,
-      5,
-    );
-    const stopping = adapter.stop();
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger(),
+      adapter = startTelemetryIngestion(client.asMqttClient(), async () => saved, logger, 5),
+      stopping = adapter.stop();
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(lines.join(" ")).toContain("mqtt.shutdown.end_timeout");
     expect(client.endCalls.map((call) => call.force)).toEqual([false, true]);
     expect(client.listenerCount("error")).toBe(1);
-    client.endCalls[1]!.callback();
+    // oxlint-disable-next-line one-var, prefer-destructuring -- Separate declarations preserve test setup/act/assert phases. Explicit indexing clarifies the selected result position.
+    const forcedEnd = client.endCalls[1];
+    if (!forcedEnd) {
+      throw new Error("Expected forced MQTT end call");
+    }
+    forcedEnd.callback();
     await stopping;
     expect(client.listenerCount("error")).toBe(0);
   });
 
   test("keeps the error listener until client.end completes and ignores messages after stop", async () => {
-    const client = new FakeMqttClient();
-    const { logger } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger } = createLogger();
     let ingested = 0;
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const adapter = startTelemetryIngestion(
-      client.asMqttClient(),
-      async () => {
-        ingested++;
-        return saved;
-      },
-      logger,
-    );
-    const stopping = adapter.stop();
+        client.asMqttClient(),
+        async () => {
+          ingested++;
+          return saved;
+        },
+        logger,
+      ),
+      stopping = adapter.stop();
     expect(client.listenerCount("error")).toBe(1);
     expect(client.listenerCount("message")).toBe(0);
     client.emitMessage("granary/a/telemetry");
@@ -260,8 +276,8 @@ describe("MQTT telemetry ingestion", () => {
   });
 
   test("catches ingestion failure and logs no thrown message", async () => {
-    const client = new FakeMqttClient();
-    const { logger, lines } = createLogger();
+    const client = new FakeMqttClient(),
+      { logger, lines } = createLogger();
     startTelemetryIngestion(
       client.asMqttClient(),
       async () => {

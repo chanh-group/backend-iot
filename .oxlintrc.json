@@ -1,0 +1,26 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "env": {
+    "node": true
+  },
+  "categories": {
+    "correctness": "error",
+    "perf": "warn",
+    "restriction": "off",
+    "style": "warn"
+  },
+  "rules": {
+    "no-console": "warn",
+    "new-cap": "off",
+    "no-magic-numbers": "off",
+    "id-length": "off",
+    "sort-imports": "off",
+    "sort-keys": "off",
+    "@typescript-eslint/parameter-properties": "off",
+    "max-statements": "off",
+    "init-declarations": "off",
+    "object-shorthand": "warn",
+    "no-ternary": "off"
+  }
+}

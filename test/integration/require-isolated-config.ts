@@ -1,3 +1,4 @@
+// oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
 function requireLocalTestDatabase(url: string, name: string): void {
   let parsed: URL;
   try {
@@ -10,15 +11,14 @@ function requireLocalTestDatabase(url: string, name: string): void {
     throw new Error(`${name} must use PostgreSQL`);
   }
   if (!database.endsWith("_test")) {
-    throw new Error(
-      `Refusing integration test: ${name} database must end in _test`,
-    );
+    throw new Error(`Refusing integration test: ${name} database must end in _test`);
   }
   if (!["localhost", "127.0.0.1", "::1"].includes(parsed.hostname)) {
     throw new Error(`${name} must point to a loopback-only isolated database`);
   }
 }
 
+// oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
 export function requireAuthTestDatabase(): string {
   const url = Bun.env.AUTH_TEST_DATABASE_URL;
   if (
@@ -34,6 +34,7 @@ export function requireAuthTestDatabase(): string {
   return url;
 }
 
+// oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
 export function requireDataTestDatabase(): string {
   const databaseUrl = Bun.env.TEST_DATABASE_URL;
   if (
@@ -49,12 +50,18 @@ export function requireDataTestDatabase(): string {
   return databaseUrl;
 }
 
+// oxlint-disable-next-line func-style -- Keep this test-local helper declaration form.
 export function requireDataAndMqttTestConfig() {
   const databaseUrl = Bun.env.TEST_DATABASE_URL;
+  // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
   const mqttUrl = Bun.env.TEST_MQTT_URL;
+  // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
   const backendUsername = Bun.env.TEST_MQTT_USERNAME;
+  // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
   const backendPassword = Bun.env.TEST_MQTT_PASSWORD;
+  // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
   const nodeId = Bun.env.TEST_NODE_ID;
+  // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
   const nodePassword = Bun.env.TEST_NODE_PASSWORD;
   if (
     !databaseUrl ||
@@ -84,9 +91,7 @@ export function requireDataAndMqttTestConfig() {
     broker.username ||
     broker.password
   ) {
-    throw new Error(
-      "TEST_MQTT_URL must use mqtt/mqtts on loopback without embedded credentials",
-    );
+    throw new Error("TEST_MQTT_URL must use mqtt/mqtts on loopback without embedded credentials");
   }
   if (!nodeId.startsWith("integration-")) {
     throw new Error(

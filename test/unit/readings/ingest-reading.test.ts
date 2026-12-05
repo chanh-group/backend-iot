@@ -15,12 +15,15 @@ const telemetry = {
   rssi: -61,
   uptime: 3600,
 } satisfies Telemetry;
+// oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
 const topic = "granary/kho_A_01/telemetry";
+// oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
 const payload = new TextEncoder().encode(JSON.stringify(telemetry));
 
 describe("createIngestReading", () => {
   test("saves validated telemetry using the receive time captured before storage", async () => {
     const receivedAt = new Date("2026-01-02T03:04:05.000Z");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const ingest = createIngestReading({
       saveIfActive: async (value, date) => {
         expect(value).toEqual(telemetry);
@@ -50,9 +53,7 @@ describe("createIngestReading", () => {
         return true;
       },
     });
-    expect(
-      await ingest(topic, new TextEncoder().encode("not json"), new Date()),
-    ).toEqual({
+    expect(await ingest(topic, new TextEncoder().encode("not json"), new Date())).toEqual({
       status: "rejected",
       reason: "invalid_json",
     });
@@ -61,6 +62,7 @@ describe("createIngestReading", () => {
 
   test("propagates storage errors", async () => {
     const failure = new Error("database unavailable");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const ingest = createIngestReading({
       saveIfActive: async () => {
         throw failure;

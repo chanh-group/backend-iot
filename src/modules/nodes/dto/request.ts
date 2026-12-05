@@ -8,6 +8,7 @@ export namespace NodesRequestDto {
 
   export class InvalidUtcDateTime extends Error {}
 
+  // oxlint-disable-next-line one-var -- Reusable transform is defined separately from exported route schemas.
   const UtcDateTime = t
     .Transform(
       t.String({
@@ -18,11 +19,14 @@ export namespace NodesRequestDto {
     )
     .Decode((value) => {
       const date = parseUtcIsoDateTime(value);
-      if (!date) throw new InvalidUtcDateTime();
+      if (!date) {
+        throw new InvalidUtcDateTime();
+      }
       return date;
     })
     .Encode((value) => value.toISOString());
 
+  // oxlint-disable-next-line one-var -- Keep query DTO name explicit at the route boundary.
   export const ReadingsQuery = t.Object({
     from: UtcDateTime,
     to: UtcDateTime,

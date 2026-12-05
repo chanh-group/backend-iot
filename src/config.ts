@@ -7,11 +7,7 @@ const ConfigSchema = t.Object({
   MQTT_USERNAME: t.String({ minLength: 1 }),
   MQTT_PASSWORD: t.String({ minLength: 1 }),
   NODE_ENV: t.Optional(
-    t.Union([
-      t.Literal("development"),
-      t.Literal("production"),
-      t.Literal("test"),
-    ]),
+    t.Union([t.Literal("development"), t.Literal("production"), t.Literal("test")]),
   ),
   LOG_LEVEL: t.Optional(
     t.Union([
@@ -41,9 +37,8 @@ export interface AppConfig {
   authOrigin: string;
 }
 
-export function parseConfig(
-  env: Record<string, string | undefined>,
-): AppConfig {
+// oxlint-disable-next-line one-var -- Exported parser remains separate from the private schema and types.
+export const parseConfig = (env: Record<string, string | undefined>): AppConfig => {
   const input = {
     DATABASE_URL: env.DATABASE_URL,
     MQTT_URL: env.MQTT_URL,
@@ -71,40 +66,26 @@ export function parseConfig(
   try {
     mqttUrl = new URL(input.MQTT_URL);
   } catch {
-    throw new Error(
-      "Invalid environment configuration: MQTT_URL must be a valid URL",
-    );
+    throw new Error("Invalid environment configuration: MQTT_URL must be a valid URL");
   }
-  if (
-    !["mqtt:", "mqtts:"].includes(mqttUrl.protocol) ||
-    mqttUrl.username ||
-    mqttUrl.password
-  ) {
+  if (!["mqtt:", "mqtts:"].includes(mqttUrl.protocol) || mqttUrl.username || mqttUrl.password) {
     throw new Error(
       "Invalid environment configuration: MQTT_URL must use mqtt/mqtts without embedded credentials",
     );
   }
   if (mqttUrl.search) {
-    throw new Error(
-      "Invalid environment configuration: MQTT_URL query options are not allowed",
-    );
+    throw new Error("Invalid environment configuration: MQTT_URL query options are not allowed");
   }
-  if (
-    (input.NODE_ENV ?? "development") === "production" &&
-    mqttUrl.protocol !== "mqtts:"
-  ) {
-    throw new Error(
-      "Invalid environment configuration: production requires MQTT_URL to use mqtts",
-    );
+  if ((input.NODE_ENV ?? "development") === "production" && mqttUrl.protocol !== "mqtts:") {
+    throw new Error("Invalid environment configuration: production requires MQTT_URL to use mqtts");
   }
 
+  // oxlint-disable-next-line one-var -- This URL is initialized in its own guarded parse operation.
   let authOrigin: URL;
   try {
     authOrigin = new URL(input.AUTH_ORIGIN);
   } catch {
-    throw new Error(
-      "Invalid environment configuration: AUTH_ORIGIN must be an origin URL",
-    );
+    throw new Error("Invalid environment configuration: AUTH_ORIGIN must be an origin URL");
   }
   if (
     authOrigin.origin !== input.AUTH_ORIGIN ||
@@ -118,20 +99,21 @@ export function parseConfig(
       "Invalid environment configuration: AUTH_ORIGIN must contain only scheme, host, and port",
     );
   }
-  const environment = input.NODE_ENV ?? "development";
-  const localOrigin =
-    authOrigin.protocol === "http:" &&
-    ["localhost", "127.0.0.1", "[::1]"].includes(authOrigin.hostname);
+  // oxlint-disable-next-line one-var -- Environment and origin classification are separate validation inputs.
+  const environment = input.NODE_ENV ?? "development",
+    localOrigin =
+      authOrigin.protocol === "http:" &&
+      ["localhost", "127.0.0.1", "[::1]"].includes(authOrigin.hostname);
   if (
     (environment === "production" && authOrigin.protocol !== "https:") ||
-    (authOrigin.protocol !== "https:" &&
-      !(environment !== "production" && localOrigin))
+    (authOrigin.protocol !== "https:" && !(environment !== "production" && localOrigin))
   ) {
     throw new Error(
       "Invalid environment configuration: AUTH_ORIGIN must use HTTPS except for development localhost",
     );
   }
 
+  // oxlint-disable-next-line one-var -- Port parsing follows its own range validation.
   const port = Number(input.PORT ?? "3000");
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
     throw new Error("Invalid environment configuration: PORT must be 1-65535");
@@ -147,8 +129,7 @@ export function parseConfig(
     port,
     authOrigin: authOrigin.origin,
   };
-}
+};
 
-export function loadConfig(): AppConfig {
-  return parseConfig(Bun.env);
-}
+// oxlint-disable-next-line one-var -- Runtime loader is a separate public convenience entry point.
+export const loadConfig = (): AppConfig => parseConfig(Bun.env);

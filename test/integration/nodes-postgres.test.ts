@@ -8,11 +8,11 @@ import { requireDataTestDatabase } from "./require-isolated-config.ts";
 const databaseUrl = requireDataTestDatabase();
 
 describe("node repository PostgreSQL", () => {
-  const dbClient = createDbClient(databaseUrl!);
-  const repository = new PgNodesRepository(dbClient.db);
-  const activeId = `repository-active-${crypto.randomUUID()}`;
-  const inactiveId = `repository-inactive-${crypto.randomUUID()}`;
-  const baseTime = new Date("2026-01-02T03:04:05.000Z");
+  const dbClient = createDbClient(databaseUrl),
+    repository = new PgNodesRepository(dbClient.db),
+    activeId = `repository-active-${crypto.randomUUID()}`,
+    inactiveId = `repository-inactive-${crypto.randomUUID()}`,
+    baseTime = new Date("2026-01-02T03:04:05.000Z");
 
   beforeAll(async () => {
     await dbClient.db.insert(nodes).values([
@@ -57,16 +57,19 @@ describe("node repository PostgreSQL", () => {
   test("lists active nodes with latest and pages same-timestamp history by bigint id", async () => {
     const list = await repository.list();
     expect(list.some((node) => node.nodeId === inactiveId)).toBe(false);
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const listedLatest = list.find((node) => node.nodeId === activeId)?.latest;
     expect(listedLatest?.temperature).toBe(2);
     expect(listedLatest?.receivedAt).toBe("2026-01-02T03:04:05.000500Z");
     expect(list.find((node) => node.nodeId === inactiveId)).toBeUndefined();
 
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const latest = await repository.latest(activeId);
     expect(latest?.temperature).toBe(2);
     expect(latest?.receivedAt).toBe("2026-01-02T03:04:05.000500Z");
     expect(await repository.latest(inactiveId)).toBeNull();
     expect(typeof latest?.id).toBe("bigint");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const page = await repository.history(
       activeId,
       baseTime,
@@ -74,23 +77,29 @@ describe("node repository PostgreSQL", () => {
       1,
     );
     expect(page.map((row) => row.temperature)).toEqual([2]);
-    expect(page[0]!.receivedAt).toBe("2026-01-02T03:04:05.000500Z");
+    // oxlint-disable-next-line one-var, prefer-destructuring -- Separate declarations preserve test setup/act/assert phases. Explicit indexing clarifies the selected result position.
+    const firstPageRow = page[0];
+    if (!firstPageRow) {
+      throw new Error("Expected first history page row");
+    }
+    expect(firstPageRow.receivedAt).toBe("2026-01-02T03:04:05.000500Z");
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
     const next = await repository.history(
       activeId,
       baseTime,
       new Date(baseTime.getTime() + 2000),
       1,
-      { receivedAt: page[0]!.receivedAt, id: page[0]!.id },
+      { receivedAt: firstPageRow.receivedAt, id: firstPageRow.id },
     );
     expect(next.map((row) => row.temperature)).toEqual([1]);
-    expect(next[0]!.receivedAt).toBe("2026-01-02T03:04:05.000400Z");
+    // oxlint-disable-next-line one-var, prefer-destructuring -- Separate declarations preserve test setup/act/assert phases. Explicit indexing clarifies the selected result position.
+    const nextPageRow = next[0];
+    if (!nextPageRow) {
+      throw new Error("Expected next history page row");
+    }
+    expect(nextPageRow.receivedAt).toBe("2026-01-02T03:04:05.000400Z");
     expect(
-      await repository.history(
-        inactiveId,
-        baseTime,
-        new Date(baseTime.getTime() + 2000),
-        10,
-      ),
+      await repository.history(inactiveId, baseTime, new Date(baseTime.getTime() + 2000), 10),
     ).toEqual([]);
     expect(await repository.exists(activeId)).toBe(true);
     expect(await repository.exists(inactiveId)).toBe(false);

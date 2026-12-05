@@ -7,7 +7,7 @@ import type { NodesService } from "./modules/nodes/service.ts";
 
 type Logger = ReturnType<typeof createLogger>;
 
-function withRequestLogging(app: Elysia, logger: Logger) {
+const withRequestLogging = (app: Elysia, logger: Logger) => {
   const startedAt = new WeakMap<Request, number>();
   return app
     .onRequest(({ request, set }) => {
@@ -16,7 +16,9 @@ function withRequestLogging(app: Elysia, logger: Logger) {
     })
     .onAfterResponse(({ request, route, set }) => {
       const start = startedAt.get(request);
-      if (start === undefined) return;
+      if (start === undefined) {
+        return;
+      }
       logger.info(
         {
           event: "http.request.completed",
@@ -30,27 +32,28 @@ function withRequestLogging(app: Elysia, logger: Logger) {
       );
       startedAt.delete(request);
     });
-}
+};
 
+// oxlint-disable-next-line one-var -- The app default logger is a standalone module-level singleton.
 const defaultLogger = createLogger({
   environment: "development",
   logLevel: "info",
 });
 
-export function createApp(
+// oxlint-disable-next-line one-var, max-params -- Oxfmt's const-arrow output triggers one-var; keep this public factory separate, with explicit dependencies.
+export const createApp = (
   auth: AuthService,
   nodes: NodesService,
   origin: string,
   secure: boolean,
   logger: Logger = defaultLogger,
-) {
-  return withRequestLogging(new Elysia(), logger)
+) =>
+  withRequestLogging(new Elysia(), logger)
     .get("/api/health", () => ({ status: "ok" }))
     .use(authRoutes(auth, origin, secure))
     .use(nodesRoutes(nodes, auth, secure));
-}
 
-export const app = withRequestLogging(new Elysia(), defaultLogger).get(
-  "/api/health",
-  () => ({ status: "ok" }),
-);
+// oxlint-disable-next-line one-var -- This exported health-only app is intentionally distinct from createApp.
+export const app = withRequestLogging(new Elysia(), defaultLogger).get("/api/health", () => ({
+  status: "ok",
+}));
