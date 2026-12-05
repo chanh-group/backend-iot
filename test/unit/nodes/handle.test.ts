@@ -1,0 +1,212 @@
+import { describe, expect, test } from "bun:test";
+import { nodesRoutes } from "../../../src/modules/nodes/handle.ts";
+import { NodesService } from "../../../src/modules/nodes/service.ts";
+
+const reading = {
+  id: 9007199254740993n,
+  nodeId: "n1",
+  receivedAt: "2026-01-01T12:00:00.000500Z",
+  temperature: 21,
+  humidity: 50,
+  gas: 10,
+  fan: 0,
+  buzzer: 0,
+  mode: "auto",
+  state: "NORMAL",
+  sensorOk: true,
+  rssi: -50,
+  uptime: 1,
+};
+let current: unknown = { id: "a", username: "admin", role: "admin" };
+let failAuth = false;
+let failList = false;
+let activeNode = true;
+let latestReading = true;
+let historyCall: unknown[] = [];
+let historyRows: unknown[] = [];
+const auth = {
+  current: async (token?: string) => {
+    if (failAuth) throw new Error("auth store unavailable");
+    return token === "valid" ? current : null;
+  },
+};
+const service = new NodesService({
+  list: async () => {
+    if (failList) throw new Error("db secret");
+    return [
+      {
+        nodeId: "n1",
+        name: null,
+        location: null,
+        isActive: true,
+        lastSeenAt: null,
+        latest: reading,
+      },
+    ];
+  },
+  latest: async () => (latestReading ? reading : null),
+  exists: async () => activeNode,
+  history: async (...args: unknown[]) => {
+    historyCall = args;
+    return historyRows;
+  },
+} as never);
+const app = nodesRoutes(service, auth as never, true);
+const get = (path: string, cookie?: string) =>
+  app.handle(
+    new Request(`https://iot.example${path}`, {
+      headers: cookie ? { cookie: `__Host-session=${cookie}` } : {},
+    }),
+  );
+
+describe("node HTTP routes", () => {
+  test("requires a valid current admin session on every route", async () => {
+    expect((await get("/api/nodes")).status).toBe(401);
+    expect((await get("/api/nodes", "invalid")).status).toBe(401);
+    current = { id: "u", username: "user", role: "user" };
+    expect((await get("/api/nodes", "valid")).status).toBe(403);
+    current = { id: "a", username: "admin", role: "admin" };
+    expect((await get("/api/nodes/n1/latest")).status).toBe(401);
+    expect(
+      (
+        await get(
+          "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+        )
+      ).status,
+    ).toBe(401);
+  });
+
+  test("returns node data and preserves bigint IDs as strings", async () => {
+    expect(await (await get("/api/nodes", "valid")).json()).toEqual({
+      items: [
+        {
+          nodeId: "n1",
+          name: null,
+          location: null,
+          isActive: true,
+          lastSeenAt: null,
+          latest: {
+            id: "9007199254740993",
+            nodeId: "n1",
+            temperature: 21,
+            humidity: 50,
+            gas: 10,
+            fan: 0,
+            buzzer: 0,
+            mode: "auto",
+            state: "NORMAL",
+            sensorOk: true,
+            rssi: -50,
+            uptime: 1,
+            receivedAt: "2026-01-01T12:00:00.000500Z",
+          },
+        },
+      ],
+    });
+    const latest = (await (
+      await get("/api/nodes/n1/latest", "valid")
+    ).json()) as { item: { id: string; receivedAt: string } };
+    expect(latest.item.id).toBe("9007199254740993");
+    expect(latest.item.receivedAt).toBe("2026-01-01T12:00:00.000500Z");
+    expect(latest.item).not.toHaveProperty("cursorReceivedAt");
+  });
+
+  test("serializes the same microsecond timestamp across list, latest, and history", async () => {
+    const list = (await (await get("/api/nodes", "valid")).json()) as {
+      items: { latest: Record<string, unknown> }[];
+    };
+    const latest = (await (
+      await get("/api/nodes/n1/latest", "valid")
+    ).json()) as { item: Record<string, unknown> };
+    historyRows = [reading];
+    const history = (await (
+      await get(
+        "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+        "valid",
+      )
+    ).json()) as { items: Record<string, unknown>[] };
+
+    for (const dto of [list.items[0]!.latest, latest.item, history.items[0]!]) {
+      expect(dto.receivedAt).toBe("2026-01-01T12:00:00.000500Z");
+      expect(dto).not.toHaveProperty("cursorReceivedAt");
+    }
+    historyRows = [];
+  });
+
+  test("uses the same not-found response for inactive nodes and absent readings", async () => {
+    activeNode = false;
+    const inactive = await get("/api/nodes/n1/latest", "valid");
+    expect(inactive.status).toBe(404);
+    expect(await inactive.json()).toEqual({ error: "not_found" });
+    activeNode = true;
+    latestReading = false;
+    const withoutReadings = await get("/api/nodes/n1/latest", "valid");
+    expect(withoutReadings.status).toBe(404);
+    expect(await withoutReadings.json()).toEqual({ error: "not_found" });
+    latestReading = true;
+  });
+
+  test("validates required UTC range and limit before calling the service", async () => {
+    const base =
+      "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z";
+    expect(
+      (await get("/api/nodes/n1/readings?to=2026-01-02T00:00:00Z", "valid"))
+        .status,
+    ).toBe(400);
+    expect(
+      (await get(base.replace("2026-01-02", "2025-12-31"), "valid")).status,
+    ).toBe(400);
+    expect((await get(`${base}&limit=501`, "valid")).status).toBe(400);
+    expect((await get(`${base}&limit=1e2`, "valid")).status).toBe(400);
+    expect((await get(base, "valid")).status).toBe(200);
+    expect(historyCall[3]).toBe(101);
+  });
+
+  test("validates microsecond cursors and omits the internal timestamp field", async () => {
+    const from = "2026-01-01T00:00:00.000Z";
+    const to = "2026-01-02T00:00:00.000Z";
+    historyRows = [
+      reading,
+      { ...reading, id: 2n, receivedAt: "2026-01-01T12:00:00.000400Z" },
+    ];
+    const response = await get(
+      `/api/nodes/n1/readings?from=${from}&to=${to}&limit=1`,
+      "valid",
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      items: Record<string, unknown>[];
+      next_cursor: string;
+    };
+    expect(body.items[0]?.receivedAt).toBe("2026-01-01T12:00:00.000500Z");
+    expect(body.items[0]).not.toHaveProperty("cursorReceivedAt");
+    expect(body.next_cursor).toBeString();
+    expect(historyCall[1]).toEqual(new Date(from));
+    expect(historyCall[2]).toEqual(new Date(to));
+
+    const invalidDate = await get(
+      `/api/nodes/n1/readings?from=${from}&to=${to}&cursor=${Buffer.from(JSON.stringify({ v: 1, n: "n1", f: new Date(from).toISOString(), t: new Date(to).toISOString(), r: "2026-02-30T00:00:00.000500Z", i: "3" })).toString("base64url")}`,
+      "valid",
+    );
+    expect(invalidDate.status).toBe(400);
+    historyRows = [];
+  });
+
+  test("rejects invalid cursors and sanitizes authentication and storage errors", async () => {
+    const base =
+      "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z";
+    const invalid = await get(`${base}&cursor=bad!`, "valid");
+    expect(invalid.status).toBe(400);
+    expect(await invalid.json()).toEqual({ error: "invalid_cursor" });
+    failAuth = true;
+    const authError = await get("/api/nodes", "valid");
+    expect(authError.status).toBe(500);
+    expect(await authError.json()).toEqual({ error: "internal_error" });
+    failAuth = false;
+    failList = true;
+    const dbError = await get("/api/nodes", "valid");
+    expect(dbError.status).toBe(500);
+    expect(await dbError.json()).toEqual({ error: "internal_error" });
+    failList = false;
+  });
+});

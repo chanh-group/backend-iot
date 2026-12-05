@@ -19,6 +19,12 @@ describe("GET /api/health", () => {
         current: async () => null,
         logout: async () => undefined,
       } as never,
+      {
+        list: async () => [],
+        latest: async () => null,
+        history: async () => [],
+        exists: async () => false,
+      } as never,
       "https://iot.example",
       true,
     );
@@ -31,6 +37,11 @@ describe("GET /api/health", () => {
         await composed.handle(new Request("https://iot.example/api/health"))
       ).json(),
     ).toEqual({ status: "ok" });
+    const protectedNodes = await composed.handle(
+      new Request("https://iot.example/api/nodes"),
+    );
+    expect(protectedNodes.status).toBe(401);
+    expect(await protectedNodes.json()).toEqual({ error: "unauthorized" });
   });
 
   test("returns not found for an unknown route", async () => {
