@@ -4,6 +4,7 @@ import { AlertsRequestDto } from "./dto/request.ts";
 import { AlertsResponseDto } from "./dto/response.ts";
 import { decodeAlertCursor, type AlertsService } from "./service.ts";
 import { AuthConstants } from "../auth/constants.ts";
+import { allowsHttpMutation, authenticateHttpRequest } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
 import type { Alert } from "./repository.ts";
 
@@ -30,12 +31,19 @@ export const alertsRoutes = (
       : AuthConstants.cookieName.development,
     cookie = t.Cookie({ [cookieName]: t.Optional(t.String()) });
   return new Elysia({ name: "alerts-routes" })
-    .derive(async ({ cookie: cookies }) => {
+    .derive(async ({ cookie: cookies, request }) => {
       const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName];
-      return { alertsUser: await auth.current(session?.value) };
+      return {
+        alertsAuthentication: await authenticateHttpRequest(request, session?.value, (token) =>
+          auth.current(token),
+        ),
+      };
     })
-    .onBeforeHandle(({ alertsUser, status }) => {
-      if (!alertsUser) {
+    .onBeforeHandle(({ alertsAuthentication, status }) => {
+      if (alertsAuthentication.kind === "rejected") {
+        return status(403, { error: "forbidden" });
+      }
+      if (alertsAuthentication.kind !== "authenticated") {
         return status(401, { error: "unauthorized" });
       }
     })
@@ -50,10 +58,11 @@ export const alertsRoutes = (
     })
     .get(
       "/api/alerts",
-      async ({ alertsUser, query, status }) => {
-        if (!alertsUser) {
+      async ({ alertsAuthentication, query, status }) => {
+        if (alertsAuthentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
+        const alertsUser = alertsAuthentication.actor;
         // oxlint-disable-next-line one-var -- Pagination validation and filter normalization are independent inputs.
         const limit =
             query.limit === undefined ? AlertsConstants.policy.defaultLimit : Number(query.limit),
@@ -94,18 +103,14 @@ export const alertsRoutes = (
     )
     .patch(
       "/api/alerts/:id/ack",
-      async ({ alertsUser, params, request, status }) => {
-        if (
-          request.headers.get("origin") !== options.origin ||
-          request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
-            "application/json"
-        ) {
-          return status(403, { error: "forbidden" });
-        }
-        if (!alertsUser) {
+      async ({ alertsAuthentication, params, request, status }) => {
+        if (alertsAuthentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
-        const result = await alerts.acknowledge(params.id, alertsUser);
+        if (!allowsHttpMutation(request, alertsAuthentication.mode, options.origin)) {
+          return status(403, { error: "forbidden" });
+        }
+        const result = await alerts.acknowledge(params.id, alertsAuthentication.actor);
         if (result.kind === "missing") {
           return status(404, { error: "not_found" });
         }

@@ -16,7 +16,8 @@ describe("GET /api/health", () => {
     const composed = createApp(
       {
         login: async () => ({ kind: "invalid" as const }),
-        current: async () => null,
+        current: async (token?: string) =>
+          token === "x".repeat(43) ? { id: "u1", username: "test", role: "admin" } : null,
         logout: async () => undefined,
       } as never,
       {
@@ -28,9 +29,22 @@ describe("GET /api/health", () => {
       "https://iot.example",
       true,
     );
-    expect((await composed.handle(new Request("https://iot.example/api/auth/me"))).status).toBe(
-      401,
-    );
+    // oxlint-disable-next-line one-var -- Separate the unauthenticated response assertion from success cases.
+    const unauthorizedMe = await composed.handle(new Request("https://iot.example/api/auth/me"));
+    expect(unauthorizedMe.status).toBe(401);
+    expect(unauthorizedMe.headers.get("Cache-Control")).toBe("no-store");
+    // oxlint-disable-next-line one-var -- Group the native response requests for shared cache assertions.
+    const nativeHeaders = { authorization: `Bearer ${"x".repeat(43)}` },
+      nativeMe = await composed.handle(
+        new Request("https://iot.example/api/auth/me", { headers: nativeHeaders }),
+      ),
+      nativeNodes = await composed.handle(
+        new Request("https://iot.example/api/nodes", { headers: nativeHeaders }),
+      );
+    expect(nativeMe.status).toBe(200);
+    expect(nativeMe.headers.get("Cache-Control")).toBe("no-store");
+    expect(nativeNodes.status).toBe(200);
+    expect(nativeNodes.headers.get("Cache-Control")).toBe("no-store");
     expect(
       await (await composed.handle(new Request("https://iot.example/api/health"))).json(),
     ).toEqual({ status: "ok" });

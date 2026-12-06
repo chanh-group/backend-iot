@@ -5,6 +5,7 @@ import { NodesRequestDto } from "./dto/request.ts";
 import { NodesResponseDto } from "./dto/response.ts";
 import { toReadingDto } from "./dto/readings.ts";
 import { AuthConstants } from "../auth/constants.ts";
+import { allowsHttpMutation, authenticateHttpRequest } from "../auth/http.ts";
 import type { AuthService } from "../auth/service.ts";
 
 // oxlint-disable-next-line max-params -- Keep route factory dependencies explicit like other feature routes.
@@ -18,20 +19,20 @@ export const nodesRoutes = (
       ? AuthConstants.cookieName.production
       : AuthConstants.cookieName.development,
     cookie = t.Cookie({ [cookieName]: t.Optional(t.String()) });
-  // oxlint-disable-next-line one-var -- Keep request boundary validation separate from cookie configuration.
-  const rejectCrossSite = (request: Request) =>
-    request.headers.get("origin") !== origin ||
-    request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json";
   return new Elysia({ name: "node-routes" })
-    .onBeforeHandle(async ({ cookie: cookies, status }) => {
-      let user;
-      try {
-        const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName];
-        user = await auth.current(session?.value);
-      } catch {
-        return status(500, { error: "internal_error" });
+    .derive(async ({ cookie: cookies, request }) => {
+      const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName];
+      return {
+        nodesAuthentication: await authenticateHttpRequest(request, session?.value, (token) =>
+          auth.current(token),
+        ),
+      };
+    })
+    .onBeforeHandle(({ nodesAuthentication, status }) => {
+      if (nodesAuthentication.kind === "rejected") {
+        return status(403, { error: "forbidden" });
       }
-      if (!user) {
+      if (nodesAuthentication.kind !== "authenticated") {
         return status(401, { error: "unauthorized" });
       }
     })
@@ -46,15 +47,14 @@ export const nodesRoutes = (
     })
     .post(
       "/api/nodes",
-      async ({ body, cookie: cookies, request, status }) => {
-        if (rejectCrossSite(request)) {
-          return status(403, { error: "forbidden" });
-        }
-        const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName],
-          user = await auth.current(session?.value);
-        if (!user) {
+      async ({ body, nodesAuthentication, request, status }) => {
+        if (nodesAuthentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
+        if (!allowsHttpMutation(request, nodesAuthentication.mode, origin)) {
+          return status(403, { error: "forbidden" });
+        }
+        const user = nodesAuthentication.actor;
         if (user.role !== "admin") {
           return status(403, { error: "forbidden" });
         }
@@ -89,18 +89,17 @@ export const nodesRoutes = (
     )
     .patch(
       "/api/nodes/:id",
-      async ({ body, cookie: cookies, params, request, status }) => {
-        if (rejectCrossSite(request)) {
+      async ({ body, nodesAuthentication, params, request, status }) => {
+        if (nodesAuthentication.kind !== "authenticated") {
+          return status(401, { error: "unauthorized" });
+        }
+        if (!allowsHttpMutation(request, nodesAuthentication.mode, origin)) {
           return status(403, { error: "forbidden" });
         }
         if (Object.keys(body).length === 0) {
           return status(400, { error: "invalid_request" });
         }
-        const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName],
-          user = await auth.current(session?.value);
-        if (!user) {
-          return status(401, { error: "unauthorized" });
-        }
+        const user = nodesAuthentication.actor;
         if (user.role !== "admin") {
           return status(403, { error: "forbidden" });
         }
@@ -132,9 +131,9 @@ export const nodesRoutes = (
     )
     .get(
       "/api/nodes",
-      async ({ cookie: cookies }) => {
-        const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName],
-          user = await auth.current(session?.value),
+      async ({ nodesAuthentication }) => {
+        const user =
+            nodesAuthentication.kind === "authenticated" ? nodesAuthentication.actor : null,
           listedNodes = await nodes.list(),
           visibleNodes = user
             ? await Promise.all(
@@ -156,9 +155,9 @@ export const nodesRoutes = (
     )
     .get(
       "/api/nodes/:id/latest",
-      async ({ cookie: cookies, params, status }) => {
-        const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName],
-          user = await auth.current(session?.value);
+      async ({ nodesAuthentication, params, status }) => {
+        const user =
+          nodesAuthentication.kind === "authenticated" ? nodesAuthentication.actor : null;
         if (!user || !(await auth.hasNodePermission(user, params.id, "read"))) {
           return status(404, { error: "not_found" });
         }
@@ -180,9 +179,9 @@ export const nodesRoutes = (
     )
     .get(
       "/api/nodes/:id/readings",
-      async ({ cookie: cookies, params, query, status }) => {
-        const session = (cookies as Record<string, { value?: string } | undefined>)[cookieName],
-          user = await auth.current(session?.value);
+      async ({ nodesAuthentication, params, query, status }) => {
+        const user =
+          nodesAuthentication.kind === "authenticated" ? nodesAuthentication.actor : null;
         if (!user || !(await auth.hasNodePermission(user, params.id, "read"))) {
           return status(404, { error: "not_found" });
         }

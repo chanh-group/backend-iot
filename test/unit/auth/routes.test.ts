@@ -24,7 +24,8 @@ const auth = {
       }
       return loginResult;
     },
-    current: async (token?: string) => (token === "opaque-session" ? currentUser : null),
+    current: async (token?: string) =>
+      token === "opaque-session" || token === "s".repeat(43) ? currentUser : null,
     logout: async (token?: string) => {
       loggedOutToken = token;
     },
@@ -86,6 +87,87 @@ const serverPort = () => {
 afterAll(() => server?.stop(true));
 
 describe("auth request boundary", () => {
+  test("native login returns the opaque session only without Origin and native logout revokes Bearer sessions", async () => {
+    const nativeToken = "s".repeat(43);
+    loginResult = {
+      kind: "success",
+      token: nativeToken,
+      user: { id: "u1", username: "admin", role: "admin" },
+    };
+    server ??= app.listen(0);
+    // oxlint-disable-next-line one-var -- Keep the native login request helper separate from subsequent assertions.
+    const nativeLogin = (headers: Record<string, string> = {}) =>
+      fetch(`http://127.0.0.1:${serverPort()}/api/auth/native/login`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: requestBody,
+      });
+    expect((await nativeLogin({ origin: "https://iot.example" })).status).toBe(403);
+    expect((await nativeLogin({ authorization: `Bearer ${nativeToken}` })).status).toBe(403);
+    expect((await nativeLogin({ cookie: "__Host-session=opaque-session" })).status).toBe(403);
+    // oxlint-disable-next-line one-var -- Assert the successful native login independently.
+    const response = await nativeLogin();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.json()).toEqual({
+      user: { id: "u1", username: "admin", role: "admin" },
+      token: nativeToken,
+    });
+    currentUser = { id: "u1", username: "admin", role: "admin" };
+    // oxlint-disable-next-line one-var -- Verify native identity before logout assertions.
+    const me = await app.handle(
+      new Request("https://iot.example/api/auth/me", {
+        headers: { authorization: `Bearer ${nativeToken}` },
+      }),
+    );
+    expect(me.status).toBe(200);
+    expect(await me.json()).toEqual({ user: currentUser });
+    expect(
+      (
+        await app.handle(
+          new Request("https://iot.example/api/auth/me", {
+            headers: {
+              authorization: `Bearer ${nativeToken}`,
+              origin: "https://iot.example",
+            },
+          }),
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await app.handle(
+          new Request("https://iot.example/api/auth/me", {
+            headers: {
+              authorization: `Bearer ${nativeToken}`,
+              cookie: "__Host-session=opaque-session",
+            },
+          }),
+        )
+      ).status,
+    ).toBe(403);
+    // oxlint-disable-next-line one-var -- Logout assertion follows native login verification.
+    const logout = await app.handle(
+      new Request("https://iot.example/api/auth/native/logout", {
+        method: "POST",
+        headers: { authorization: `Bearer ${nativeToken}`, "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    expect(logout.status).toBe(200);
+    expect(loggedOutToken).toBe(nativeToken);
+    expect(
+      (
+        await app.handle(
+          new Request("https://iot.example/api/auth/native/logout", {
+            method: "POST",
+            headers: { origin: "https://iot.example", authorization: `Bearer ${nativeToken}` },
+            body: "{}",
+          }),
+        )
+      ).status,
+    ).toBe(403);
+  });
   test("rejects missing, null, and foreign Origin before authentication", async () => {
     expect((await login({})).status).toBe(403);
     expect((await login({ origin: "null" })).status).toBe(403);
@@ -95,6 +177,14 @@ describe("auth request boundary", () => {
   test("requires exact same-origin and JSON for login", async () => {
     expect((await login({ origin: "https://iot.example" })).status).toBe(503);
     expect((await login({ origin: "https://iot.example:443" })).status).toBe(403);
+    expect(
+      (
+        await login({
+          origin: "https://iot.example",
+          authorization: `Bearer ${"s".repeat(43)}`,
+        })
+      ).status,
+    ).toBe(403);
     const form = await app.handle(
       new Request("https://iot.example/api/auth/login", {
         method: "POST",
@@ -273,6 +363,32 @@ describe("auth request boundary", () => {
       (await adminMutation("/api/users/00000000-0000-4000-8000-000000000001/disable")).status,
     ).toBe(404);
     disableMissingUser = false;
+    // oxlint-disable-next-line one-var -- Exercise the admin routes with distinct native request headers.
+    const nativeAdmin = (headers: Record<string, string>) =>
+      app.handle(
+        new Request("https://iot.example/api/users", {
+          method: "POST",
+          headers: { "content-type": "application/json", ...headers },
+          body: JSON.stringify({ username: "native-user", password: "long-enough-user-password" }),
+        }),
+      );
+    expect((await nativeAdmin({ authorization: `Bearer ${"s".repeat(43)}` })).status).toBe(200);
+    expect(
+      (
+        await nativeAdmin({
+          authorization: `Bearer ${"s".repeat(43)}`,
+          origin: "https://iot.example",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await nativeAdmin({
+          authorization: `Bearer ${"s".repeat(43)}`,
+          cookie: "__Host-session=opaque-session",
+        })
+      ).status,
+    ).toBe(403);
     expect(
       (
         await adminMutation(

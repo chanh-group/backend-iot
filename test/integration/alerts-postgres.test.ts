@@ -8,6 +8,7 @@ import {
   appUsers,
   nodePermissions,
   nodes,
+  pushTasks,
 } from "../../src/infrastructure/db/schema.ts";
 import { PgAccessRepository } from "../../src/modules/access/pg.ts";
 import { PgAlertsRepository } from "../../src/modules/alerts/pg.ts";
@@ -171,7 +172,10 @@ describe("alerts repository PostgreSQL", () => {
         const acknowledged = await ackPromise,
           changed = await mutationPromise;
         await holderPromise;
-        expect(acknowledged).toMatchObject({ status: "ack", acknowledgedByUserId: user.id });
+        expect(acknowledged).toMatchObject({
+          alert: { status: "ack", acknowledgedByUserId: user.id },
+          changed: true,
+        });
         // oxlint-disable-next-line one-var -- Translate the mutation kind only after both operations settle.
         const expectedMutation = {
           revoke: "revoked",
@@ -191,6 +195,9 @@ describe("alerts repository PostgreSQL", () => {
         ]);
         await database.db.execute(sql.raw(`DROP TRIGGER IF EXISTS "${triggerName}" ON alerts`));
         await database.db.execute(sql.raw(`DROP FUNCTION IF EXISTS "${functionName}"()`));
+        await database.db
+          .delete(pushTasks)
+          .where(inArray(pushTasks.alertId, [firstAlertId, secondAlertId]));
         await database.db.delete(alertEvents).where(eq(alertEvents.nodeId, raceNodeId));
         await database.db.delete(alerts).where(eq(alerts.nodeId, raceNodeId));
         await database.db.delete(nodePermissions).where(eq(nodePermissions.userId, user.id));
@@ -273,6 +280,7 @@ describe("alerts repository PostgreSQL", () => {
   });
 
   afterAll(async () => {
+    await database.db.delete(pushTasks).where(inArray(pushTasks.alertId, alertIds));
     await database.db.delete(alertEvents).where(eq(alertEvents.nodeId, nodeId));
     await database.db.delete(nodePermissions).where(eq(nodePermissions.nodeId, nodeId));
     await database.db.delete(alerts).where(eq(alerts.nodeId, nodeId));
@@ -378,12 +386,18 @@ describe("alerts repository PostgreSQL", () => {
         role: "user",
       });
       expect(acknowledged).toMatchObject({
-        status: "ack",
-        acknowledgedBy: null,
-        acknowledgedByUserId: userId,
+        alert: {
+          status: "ack",
+          acknowledgedBy: null,
+          acknowledgedByUserId: userId,
+        },
+        changed: true,
       });
       expect(await repository.acknowledge(deniedAlertId, { id: userId, role: "user" })).toBeNull();
     } finally {
+      await database.db
+        .delete(pushTasks)
+        .where(inArray(pushTasks.alertId, [allowedAlertId, deniedAlertId]));
       await database.db
         .delete(alertEvents)
         .where(inArray(alertEvents.nodeId, [allowedNodeId, deniedNodeId]));
@@ -455,6 +469,38 @@ describe("alerts repository PostgreSQL", () => {
       nodeId,
       transition: "acknowledged",
     });
+    expect(
+      await database.db
+        .select({ transition: pushTasks.transition })
+        .from(pushTasks)
+        .where(eq(pushTasks.alertId, alertIds[0]!)),
+    ).toEqual([{ transition: "acknowledged" }]);
+  });
+
+  test("rolls back the acknowledgement and event when its push task cannot be enqueued", async () => {
+    const alertId = alertIds[3]!,
+      constraintName = `push_task_ack_failure_${crypto.randomUUID().replaceAll("-", "")}`;
+    await database.db.execute(
+      sql.raw(
+        `ALTER TABLE push_tasks ADD CONSTRAINT ${constraintName} CHECK (alert_id <> '${alertId}'::uuid)`,
+      ),
+    );
+
+    try {
+      await expect(repository.acknowledge(alertId, adminActor())).rejects.toThrow();
+      const [unchanged] = await database.db.select().from(alerts).where(eq(alerts.id, alertId));
+      expect(unchanged?.status).toBe("open");
+      expect(
+        await database.db.select().from(alertEvents).where(eq(alertEvents.alertId, alertId)),
+      ).toHaveLength(0);
+      expect(
+        await database.db.select().from(pushTasks).where(eq(pushTasks.alertId, alertId)),
+      ).toHaveLength(0);
+    } finally {
+      await database.db.execute(
+        sql.raw(`ALTER TABLE push_tasks DROP CONSTRAINT ${constraintName}`),
+      );
+    }
   });
 
   test("rolls back the acknowledgement when its transition event cannot be inserted", async () => {

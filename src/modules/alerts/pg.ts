@@ -1,6 +1,12 @@
 import { and, desc, eq, exists, getTableColumns, gte, inArray, lt, sql } from "drizzle-orm";
 import type { createDbClient } from "../../infrastructure/db/client.ts";
-import { alertEvents, alerts, appUsers, nodePermissions } from "../../infrastructure/db/schema.ts";
+import {
+  alertEvents,
+  alerts,
+  appUsers,
+  nodePermissions,
+  pushTasks,
+} from "../../infrastructure/db/schema.ts";
 import type { Alert, AlertActor, AlertListItem, AlertsRepository } from "./repository.ts";
 
 export class PgAlertsRepository implements AlertsRepository {
@@ -136,6 +142,7 @@ export class PgAlertsRepository implements AlertsRepository {
           nodeId: updated.nodeId,
           transition: "acknowledged",
         });
+        await tx.insert(pushTasks).values({ alertId: updated.id, transition: "acknowledged" });
         return { alert: updated, changed: true };
       }
 

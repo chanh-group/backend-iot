@@ -78,7 +78,9 @@ const start = async () => {
         to_regclass('public.admin_sessions') IS NOT NULL AS auth_sessions_ready,
         to_regclass('public.app_users') IS NOT NULL AS app_users_ready,
         to_regclass('public.user_sessions') IS NOT NULL AS user_sessions_ready,
-        to_regclass('public.node_permissions') IS NOT NULL AS node_permissions_ready
+        to_regclass('public.node_permissions') IS NOT NULL AS node_permissions_ready,
+        to_regclass('public.push_device_registrations') IS NOT NULL AS push_device_registrations_ready,
+        to_regclass('public.push_tasks') IS NOT NULL AS push_tasks_ready
     `;
     if (!isDatabaseSchemaReady(schema)) {
       throw new Error("Database schema is not ready; apply Drizzle migrations before startup");

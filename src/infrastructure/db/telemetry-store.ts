@@ -3,7 +3,7 @@ import type { Telemetry } from "../../telemetry/validate.ts";
 import type { Alert } from "../../modules/alerts/repository.ts";
 import { evaluateHumidityAlert } from "../../modules/alerts/humidity-rule.ts";
 import type { createDbClient } from "./client.ts";
-import { alertEvents, alerts, nodes, readings } from "./schema.ts";
+import { alertEvents, alerts, nodes, pushTasks, readings } from "./schema.ts";
 import { lastSeenAtSql } from "./timestamps.ts";
 import {
   emitPostCommit,
@@ -85,6 +85,7 @@ export const createTelemetryStore = (db: Database, postCommit?: PostCommitEmitte
           transition: "opened",
           createdAt: receivedAt,
         });
+        await tx.insert(pushTasks).values({ alertId: openedAlert.id, transition: "opened" });
         events.push({
           type: "alert.opened",
           occurredAt: receivedAt,
@@ -107,6 +108,7 @@ export const createTelemetryStore = (db: Database, postCommit?: PostCommitEmitte
           transition: "resolved",
           createdAt: receivedAt,
         });
+        await tx.insert(pushTasks).values({ alertId: activeAlert.id, transition: "resolved" });
         events.push({
           type: "alert.resolved",
           occurredAt: receivedAt,

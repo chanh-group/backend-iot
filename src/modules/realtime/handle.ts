@@ -84,6 +84,49 @@ const sessionCookie = (request: Request, secure: boolean) => {
 };
 
 // oxlint-disable-next-line one-var -- Export handshake authentication as a focused testable boundary.
+export const authenticateNativeRealtimeRequest = async (
+  request: Request,
+  dependencies: Pick<RealtimeDependencies, "currentSession" | "logger">,
+) => {
+  const logger = dependencies.logger ?? consoleLogger,
+    authorization = request.headers.get("authorization"),
+    token = authorization?.match(/^Bearer (?<token>[A-Za-z0-9_-]{43})$/)?.groups?.token;
+  if (request.headers.has("origin") || request.headers.has("cookie")) {
+    logger.warn(
+      {
+        event: "realtime.native.handshake.rejected",
+        reason: request.headers.has("origin") ? "origin_not_allowed" : "cookie_not_allowed",
+      },
+      "Native WebSocket handshake rejected",
+    );
+    return { kind: "rejected" as const, status: 403 as const };
+  }
+  if (!token) {
+    logger.warn(
+      { event: "realtime.native.handshake.rejected", reason: "session_missing_or_malformed" },
+      "Native WebSocket handshake rejected",
+    );
+    return { kind: "rejected" as const, status: 401 as const };
+  }
+  try {
+    if (await dependencies.currentSession(token)) {
+      return { kind: "authenticated" as const, token };
+    }
+    logger.warn(
+      { event: "realtime.native.handshake.rejected", reason: "session_invalid" },
+      "Native WebSocket handshake rejected",
+    );
+    return { kind: "rejected" as const, status: 401 as const };
+  } catch {
+    logger.error(
+      { event: "realtime.native.handshake.session_check_failed" },
+      "Native WebSocket session check failed",
+    );
+    return { kind: "rejected" as const, status: 503 as const };
+  }
+};
+
+// oxlint-disable-next-line one-var -- Browser and native handshake boundaries remain separate exported operations.
 export const authenticateRealtimeRequest = async (
   request: Request,
   dependencies: Pick<RealtimeDependencies, "origin" | "secure" | "currentSession" | "logger">,
@@ -266,46 +309,87 @@ export const createRealtimeHub = (
 
 // oxlint-disable-next-line one-var, max-params -- Route wiring takes the explicit config and hub contract.
 export const createRealtimeRoutes = (dependencies: RealtimeDependencies, hub: RealtimeHub) => {
-  const handshakes = new WeakMap<Request, string>();
-  return new Elysia({ name: "realtime-routes" }).ws("/ws", {
-    beforeHandle: async ({ request, set, status }) => {
-      const result = await authenticateRealtimeRequest(request, dependencies);
-      if (result.kind === "rejected") {
-        set.status = result.status;
-        let error = "unavailable";
-        if (result.status === 401) {
-          error = "unauthorized";
-        } else if (result.status === 403) {
-          error = "forbidden";
+  const handshakes = new WeakMap<Request, string>(),
+    nativeHandshakes = new WeakMap<Request, string>();
+  return new Elysia({ name: "realtime-routes" })
+    .ws("/ws", {
+      beforeHandle: async ({ request, set, status }) => {
+        const result = await authenticateRealtimeRequest(request, dependencies);
+        if (result.kind === "rejected") {
+          set.status = result.status;
+          let error = "unavailable";
+          if (result.status === 401) {
+            error = "unauthorized";
+          } else if (result.status === 403) {
+            error = "forbidden";
+          }
+          return status(result.status, { error });
         }
-        return status(result.status, { error });
-      }
-      handshakes.set(request, result.token);
-    },
-    open: (socket) => {
-      const { request } = socket.data,
-        token = handshakes.get(request);
-      handshakes.delete(request);
-      if (!token) {
+        handshakes.set(request, result.token);
+      },
+      open: (socket) => {
+        const { request } = socket.data,
+          token = handshakes.get(request);
+        handshakes.delete(request);
+        if (!token) {
+          (dependencies.logger ?? consoleLogger).warn(
+            { event: "realtime.client.rejected", reason: "missing_handshake" },
+            "WebSocket client rejected",
+          );
+        }
+        attachRealtimeSocket(socket, token, hub);
+      },
+      message: (socket) => {
         (dependencies.logger ?? consoleLogger).warn(
-          { event: "realtime.client.rejected", reason: "missing_handshake" },
-          "WebSocket client rejected",
+          { event: "realtime.client.message_rejected" },
+          "WebSocket client messages are unsupported",
         );
-      }
-      attachRealtimeSocket(socket, token, hub);
-    },
-    message: (socket) => {
-      (dependencies.logger ?? consoleLogger).warn(
-        { event: "realtime.client.message_rejected" },
-        "WebSocket client messages are unsupported",
-      );
-      socket.close(1008, "client messages are not supported");
-    },
-    close: (socket) => hub.detach(socket),
-    maxPayloadLength: 1024,
-    backpressureLimit: dependencies.backpressureLimit ?? RealtimeLimits.backpressureBytes,
-    closeOnBackpressureLimit: true,
-  });
+        socket.close(1008, "client messages are not supported");
+      },
+      close: (socket) => hub.detach(socket),
+      maxPayloadLength: 1024,
+      backpressureLimit: dependencies.backpressureLimit ?? RealtimeLimits.backpressureBytes,
+      closeOnBackpressureLimit: true,
+    })
+    .ws("/ws/native", {
+      beforeHandle: async ({ request, set, status }) => {
+        const result = await authenticateNativeRealtimeRequest(request, dependencies);
+        if (result.kind === "rejected") {
+          set.status = result.status;
+          let error = "unavailable";
+          if (result.status === 401) {
+            error = "unauthorized";
+          } else if (result.status === 403) {
+            error = "forbidden";
+          }
+          return status(result.status, { error });
+        }
+        nativeHandshakes.set(request, result.token);
+      },
+      open: (socket) => {
+        const { request } = socket.data,
+          token = nativeHandshakes.get(request);
+        nativeHandshakes.delete(request);
+        if (!token) {
+          (dependencies.logger ?? consoleLogger).warn(
+            { event: "realtime.native.client.rejected", reason: "missing_handshake" },
+            "Native WebSocket client rejected",
+          );
+        }
+        attachRealtimeSocket(socket, token, hub);
+      },
+      message: (socket) => {
+        (dependencies.logger ?? consoleLogger).warn(
+          { event: "realtime.client.message_rejected" },
+          "WebSocket client messages are unsupported",
+        );
+        socket.close(1008, "client messages are not supported");
+      },
+      close: (socket) => hub.detach(socket),
+      maxPayloadLength: 1024,
+      backpressureLimit: dependencies.backpressureLimit ?? RealtimeLimits.backpressureBytes,
+      closeOnBackpressureLimit: true,
+    });
 };
 
 // oxlint-disable-next-line one-var -- Export the adapter factory as an independent API.

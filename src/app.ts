@@ -16,6 +16,10 @@ const withRequestLogging = (app: Elysia, logger: Logger) => {
     .onRequest(({ request, set }) => {
       startedAt.set(request, performance.now());
       set.headers["X-Request-Id"] = crypto.randomUUID();
+      const path = new URL(request.url).pathname;
+      if (path.startsWith("/api/") && path !== "/api/health") {
+        set.headers["Cache-Control"] = "no-store";
+      }
     })
     .onAfterResponse(({ request, route, set }) => {
       const start = startedAt.get(request);

@@ -11,6 +11,8 @@ export const isDatabaseSchemaReady = (
         app_users_ready?: boolean;
         user_sessions_ready?: boolean;
         node_permissions_ready?: boolean;
+        push_device_registrations_ready?: boolean;
+        push_tasks_ready?: boolean;
       }
     | undefined,
 ): boolean =>
@@ -24,5 +26,7 @@ export const isDatabaseSchemaReady = (
     schema.auth_sessions_ready &&
     schema.app_users_ready &&
     schema.user_sessions_ready &&
-    schema.node_permissions_ready,
+    schema.node_permissions_ready &&
+    schema.push_device_registrations_ready &&
+    schema.push_tasks_ready,
   );

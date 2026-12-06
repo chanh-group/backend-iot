@@ -126,6 +126,70 @@ export const alerts = pgTable(
 );
 
 // oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const pushDeviceRegistrations = pgTable(
+  "push_device_registrations",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    deviceId: text("device_id").notNull(),
+    tokenCiphertext: text("token_ciphertext").notNull(),
+    adminSessionId: uuid("admin_session_id").references(() => adminSessions.id, {
+      onDelete: "cascade",
+    }),
+    userSessionId: uuid("user_session_id").references(() => userSessions.id, {
+      onDelete: "cascade",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("push_device_registrations_admin_device_idx").on(
+      table.adminSessionId,
+      table.deviceId,
+    ),
+    uniqueIndex("push_device_registrations_user_device_idx").on(
+      table.userSessionId,
+      table.deviceId,
+    ),
+    check(
+      "push_device_registrations_one_session_check",
+      sql`(${table.adminSessionId} IS NOT NULL AND ${table.userSessionId} IS NULL) OR (${table.adminSessionId} IS NULL AND ${table.userSessionId} IS NOT NULL)`,
+    ),
+  ],
+);
+
+// oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const pushTasks = pgTable(
+  "push_tasks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    alertId: uuid("alert_id")
+      .notNull()
+      .references(() => alerts.id, { onDelete: "restrict" }),
+    transition: text("transition").notNull(),
+    status: text("status").notNull().default("pending"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+    lastErrorCode: text("last_error_code"),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true, mode: "date" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("push_tasks_alert_transition_idx").on(table.alertId, table.transition),
+    index("push_tasks_pending_idx")
+      .on(table.nextAttemptAt)
+      .where(sql`${table.status} = 'pending'`),
+    check(
+      "push_tasks_transition_check",
+      sql`${table.transition} IN ('opened', 'acknowledged', 'resolved')`,
+    ),
+    check("push_tasks_status_check", sql`${table.status} IN ('pending', 'accepted', 'failed')`),
+    check("push_tasks_attempts_check", sql`${table.attempts} >= 0`),
+  ],
+);
+
+// oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
 export const alertEvents = pgTable(
   "alert_events",
   {

@@ -9,7 +9,8 @@ export namespace AuthResponseDto {
     role: t.Union([t.Literal("admin"), t.Literal("user")]),
   });
   // oxlint-disable-next-line one-var -- Keep response schemas separately named for route declarations.
-  export const Login = t.Object({ user: User });
+  export const Login = t.Object({ user: User }),
+    NativeLogin = t.Object({ user: User, token: t.String() });
   // oxlint-disable-next-line one-var -- Keep response schemas separately named for route declarations.
   export const Me = t.Object({ user: User });
   // oxlint-disable-next-line one-var -- Keep the create-user response separately named for route declarations.
