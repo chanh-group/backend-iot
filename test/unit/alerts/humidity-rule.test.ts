@@ -16,6 +16,7 @@ describe("humidity alerts", () => {
       "created_at",
       "acknowledged_at",
       "acknowledged_by",
+      "acknowledged_by_user_id",
       "resolved_at",
     ]);
     expect(
@@ -24,7 +25,7 @@ describe("humidity alerts", () => {
     ).toMatchObject({
       unique: true,
     });
-    expect(config.foreignKeys.map((foreignKey) => foreignKey.reference())).toHaveLength(2);
+    expect(config.foreignKeys.map((foreignKey) => foreignKey.reference())).toHaveLength(3);
   });
 });
 

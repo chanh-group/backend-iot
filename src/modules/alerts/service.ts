@@ -1,5 +1,11 @@
 import { AlertsConstants } from "./constants.ts";
-import type { Alert, AlertListItem, AlertStatus, AlertsRepository } from "./repository.ts";
+import type {
+  Alert,
+  AlertActor,
+  AlertListItem,
+  AlertStatus,
+  AlertsRepository,
+} from "./repository.ts";
 
 interface AlertFilters {
   nodeId?: string;
@@ -127,11 +133,16 @@ export const decodeAlertCursor = (
 export class AlertsService {
   constructor(private readonly repository: AlertsRepository) {}
 
-  async list(filters: AlertFilters, limit: number, cursor?: AlertCursor): Promise<AlertsPage> {
+  async list(
+    filters: AlertFilters,
+    limit: number,
+    options: { cursor?: AlertCursor; actor?: AlertActor } = {},
+  ): Promise<AlertsPage> {
     const rows = await this.repository.list({
         ...filters,
         limit: limit + 1,
-        ...(cursor ? { cursor } : {}),
+        ...(options.cursor ? { cursor: options.cursor } : {}),
+        ...(options.actor?.role === "user" ? { userId: options.actor.id } : {}),
       }),
       hasMore = rows.length > limit,
       items = hasMore ? rows.slice(0, limit) : rows,
@@ -147,9 +158,13 @@ export class AlertsService {
 
   async acknowledge(
     id: string,
-    adminId: string,
+    actor: AlertActor | string,
+    role: AlertActor["role"] = "admin",
   ): Promise<{ kind: "ok"; alert: Alert } | { kind: "missing" } | { kind: "resolved" }> {
-    const alert = await this.repository.acknowledge(id, adminId);
+    const alert = await this.repository.acknowledge(
+      id,
+      typeof actor === "string" ? { id: actor, role } : actor,
+    );
     if (!alert) {
       return { kind: "missing" };
     }

@@ -17,6 +17,7 @@ const alert = (id: string, status = "open") =>
     cursorCreatedAt: "2026-01-01T12:00:00.000500Z",
     acknowledgedAt: null,
     acknowledgedBy: null,
+    acknowledgedByUserId: null,
     resolvedAt: null,
   }) as Alert;
 
@@ -63,7 +64,7 @@ describe("AlertsService", () => {
     if (!decoded) {
       throw new Error("Expected a valid microsecond cursor");
     }
-    await service.list(filters, 10, decoded);
+    await service.list(filters, 10, { cursor: decoded });
     expect(decoded).toEqual(exactCursor);
     expect(passedCursor).toEqual(exactCursor);
   });
@@ -107,9 +108,13 @@ describe("AlertsService", () => {
           id === "missing" ? null : alert(id, id === "resolved" ? "resolved" : "ack"),
       },
       service = new AlertsService(repository as never);
-    expect(await service.acknowledge("missing", "admin")).toEqual({ kind: "missing" });
-    expect(await service.acknowledge("resolved", "admin")).toEqual({ kind: "resolved" });
-    expect(await service.acknowledge("acked", "admin")).toMatchObject({
+    expect(await service.acknowledge("missing", { id: "admin", role: "admin" })).toEqual({
+      kind: "missing",
+    });
+    expect(await service.acknowledge("resolved", { id: "admin", role: "admin" })).toEqual({
+      kind: "resolved",
+    });
+    expect(await service.acknowledge("acked", { id: "admin", role: "admin" })).toMatchObject({
       kind: "ok",
       alert: { status: "ack" },
     });

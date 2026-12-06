@@ -2,6 +2,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { AuthConstants } from "./constants.ts";
 import { AuthPg } from "./pg.ts";
 import type { AuthRepository } from "./repository.ts";
+import { AccessService } from "../access/service.ts";
+import { PgAccessRepository } from "../access/pg.ts";
+import type { NodePermission } from "../access/repository.ts";
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex"),
   opaque = () => randomBytes(32).toString("base64url");
@@ -18,7 +21,10 @@ export class AuthService {
     algorithm: "argon2id",
   });
 
-  constructor(private readonly repository: AuthRepository) {}
+  constructor(
+    private readonly repository: AuthRepository,
+    private readonly access?: AccessService,
+  ) {}
 
   async login(username: string, password: string, ip: string) {
     const now = Date.now();
@@ -68,12 +74,16 @@ export class AuthService {
       }
       await this.repository.removeExpiredSessions(new Date(now));
       // oxlint-disable-next-line one-var -- Generate a session token only after user verification and cleanup.
-      const token = opaque();
-      await this.repository.createSession(
-        user.id,
-        hash(token),
-        new Date(now + AuthConstants.policy.sessionMs),
-      );
+      const token = opaque(),
+        sessionCreated = await this.repository.createSession(
+          user,
+          hash(token),
+          new Date(now + AuthConstants.policy.sessionMs),
+        );
+      if (!sessionCreated) {
+        entry.failures += 1;
+        return { kind: "invalid" as const };
+      }
       entry.failures = 0;
       return {
         kind: "success" as const,
@@ -81,7 +91,7 @@ export class AuthService {
         user: {
           id: user.id,
           username: user.username,
-          role: "admin" as const,
+          role: user.role,
         },
       };
     } finally {
@@ -97,7 +107,80 @@ export class AuthService {
       return null;
     }
     const user = await this.repository.findActiveSessionUser(hash(token), new Date());
-    return user ? { id: user.id, username: user.username, role: "admin" as const } : null;
+    return user ? { id: user.id, username: user.username, role: user.role } : null;
+  }
+
+  async createUser(
+    actor: { id: string; role: "admin" | "user" },
+    username: string,
+    password: string,
+  ) {
+    if (actor.role !== "admin") {
+      return { kind: "forbidden" as const };
+    }
+    if (await this.repository.findUser(username)) {
+      return { kind: "conflict" as const };
+    }
+    const passwordHash = await Bun.password.hash(password, { algorithm: "argon2id" }),
+      result = await this.access?.createUser(actor, { username, passwordHash });
+    if (!result) {
+      return { kind: "unavailable" as const };
+    }
+    if (result.kind !== "created") {
+      return result;
+    }
+    return {
+      kind: "created" as const,
+      user: { id: result.user.id, username: result.user.username, role: "user" as const },
+    };
+  }
+
+  async grantNodePermission(
+    actor: { id: string; role: "admin" | "user" },
+    input: { userId: string; nodeId: string; permission?: NodePermission },
+  ) {
+    if (actor.role !== "admin") {
+      return { kind: "forbidden" as const };
+    }
+    if (!this.access) {
+      return { kind: "unavailable" as const };
+    }
+    return this.access.grantNodePermission(actor, {
+      ...input,
+      permission: input.permission ?? "read",
+    });
+  }
+
+  async hasNodePermission(
+    actor: { id: string; role: "admin" | "user" },
+    nodeId: string,
+    permission: NodePermission,
+  ) {
+    return this.access?.hasNodePermission(actor, nodeId, permission) ?? false;
+  }
+
+  async revokeNodePermission(
+    actor: { id: string; role: "admin" | "user" },
+    userId: string,
+    nodeId: string,
+  ) {
+    if (actor.role !== "admin") {
+      return { kind: "forbidden" as const };
+    }
+    if (!this.access) {
+      return { kind: "unavailable" as const };
+    }
+    return this.access.revokeNodePermission(actor, { userId, nodeId });
+  }
+
+  async disableUser(actor: { id: string; role: "admin" | "user" }, userId: string) {
+    if (actor.role !== "admin") {
+      return { kind: "forbidden" as const };
+    }
+    if (!this.access) {
+      return { kind: "unavailable" as const };
+    }
+    return this.access.disableUser(actor, userId);
   }
 
   async logout(token: string | undefined) {
@@ -108,5 +191,6 @@ export class AuthService {
 }
 
 // oxlint-disable-next-line one-var -- Database factory is a separate exported composition entry point.
-export const createAuthServiceForDatabase = (db: ConstructorParameters<typeof AuthPg>[0]) =>
-  new AuthService(new AuthPg(db));
+export const createAuthServiceForDatabase = (
+  db: ConstructorParameters<typeof PgAccessRepository>[0],
+) => new AuthService(new AuthPg(db), new AccessService(new PgAccessRepository(db)));

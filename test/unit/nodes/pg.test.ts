@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PostgresError } from "postgres";
 import { PgNodesRepository } from "../../../src/modules/nodes/pg.ts";
 import type { createDbClient } from "../../../src/infrastructure/db/client.ts";
 
@@ -34,6 +35,55 @@ function mockDb(selectRows: unknown[] = []) {
 }
 
 describe("PgNodesRepository", () => {
+  test("creates nodes, maps duplicate IDs to conflicts, and updates existing nodes", async () => {
+    const node = {
+        nodeId: "n1",
+        name: null,
+        location: null,
+        isActive: true,
+        lastSeenAt: null,
+      },
+      insertDb = (rows: unknown[], failure?: unknown) =>
+        ({
+          insert: () => ({
+            values: () => ({
+              returning: async () => {
+                if (failure) {
+                  throw failure;
+                }
+                return rows;
+              },
+            }),
+          }),
+        }) as unknown as ReturnType<typeof createDbClient>["db"],
+      duplicate = Object.assign(new PostgresError("duplicate"), {
+        code: "23505",
+        constraint_name: "nodes_pkey",
+      });
+
+    expect(await new PgNodesRepository(insertDb([node])).create(node)).toEqual(node);
+    expect(await new PgNodesRepository(insertDb([], duplicate)).create(node)).toBeNull();
+
+    let updateInput: unknown;
+    // oxlint-disable-next-line one-var -- Keep the focused update query mock separate from assertions.
+    const updateDb = {
+      update: () => ({
+        set: (input: unknown) => {
+          updateInput = input;
+          return { where: () => ({ returning: async () => [node] }) };
+        },
+      }),
+    } as unknown as ReturnType<typeof createDbClient>["db"];
+    expect(await new PgNodesRepository(updateDb).update("n1", { isActive: false })).toEqual(node);
+    expect(updateInput).toEqual({ isActive: false });
+
+    // oxlint-disable-next-line one-var -- Keep the not-found query mock independent from the successful mock.
+    const missingDb = {
+      update: () => ({ set: () => ({ where: () => ({ returning: async () => [] }) }) }),
+    } as unknown as ReturnType<typeof createDbClient>["db"];
+    expect(await new PgNodesRepository(missingDb).update("missing", { name: "x" })).toBeNull();
+  });
+
   test("lists only active nodes and preserves missing latest values", async () => {
     const mock = mockDb([
         {

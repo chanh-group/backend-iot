@@ -24,15 +24,25 @@ let current: unknown = { id: "a", username: "admin", role: "admin" },
   failList = false,
   activeNode = true,
   latestReading = true,
+  includeUnassignedNode = false,
   historyCall: unknown[] = [],
   historyRows: unknown[] = [];
 // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
-const auth = {
+const permissions = new Map<string, string>(),
+  auth = {
     current: async (token?: string) => {
       if (failAuth) {
         throw new Error("auth store unavailable");
       }
       return token === "valid" ? current : null;
+    },
+    hasNodePermission: async (
+      user: { id: string; role: string },
+      nodeId: string,
+      requested: string,
+    ) => {
+      const permission = permissions.get(`${user.id}:${nodeId}`);
+      return user.role === "admin" || permission === "write" || permission === requested;
     },
   },
   service = new NodesService(
@@ -50,6 +60,18 @@ const auth = {
             lastSeenAt: new Date(reading.receivedAt),
             latest: reading,
           },
+          ...(includeUnassignedNode
+            ? [
+                {
+                  nodeId: "n2",
+                  name: "private",
+                  location: null,
+                  isActive: true,
+                  lastSeenAt: new Date(reading.receivedAt),
+                  latest: { ...reading, nodeId: "n2", temperature: 99 },
+                },
+              ]
+            : []),
         ];
       },
       latest: async () => (latestReading ? reading : null),
@@ -61,7 +83,7 @@ const auth = {
     } as never,
     () => true,
   ),
-  app = nodesRoutes(service, auth as never, true),
+  app = nodesRoutes(service, auth as never, "https://iot.example", true),
   get = (path: string, cookie?: string) =>
     app.handle(
       new Request(`https://iot.example${path}`, {
@@ -82,17 +104,46 @@ describe("node HTTP routes", () => {
     });
   });
 
-  test("requires a valid current admin session on every route", async () => {
+  test("requires a valid session on every route", async () => {
     expect((await get("/api/nodes")).status).toBe(401);
     expect((await get("/api/nodes", "invalid")).status).toBe(401);
     current = { id: "u", username: "user", role: "user" };
-    expect((await get("/api/nodes", "valid")).status).toBe(403);
+    expect((await get("/api/nodes", "valid")).status).toBe(200);
     current = { id: "a", username: "admin", role: "admin" };
     expect((await get("/api/nodes/n1/latest")).status).toBe(401);
     expect(
       (await get("/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"))
         .status,
     ).toBe(401);
+  });
+
+  test("filters list and returns the same not-found response for an unassigned node", async () => {
+    current = { id: "u", username: "user", role: "user" };
+    permissions.set("u:n1", "read");
+    includeUnassignedNode = true;
+    expect(await (await get("/api/nodes", "valid")).json()).toMatchObject({
+      items: [{ nodeId: "n1" }],
+    });
+    expect((await get("/api/nodes/n2/latest", "valid")).status).toBe(404);
+    const deniedHistory = await get(
+      "/api/nodes/n2/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+      "valid",
+    );
+    expect(deniedHistory.status).toBe(404);
+    expect(await deniedHistory.json()).toEqual({ error: "not_found" });
+    permissions.set("u:n1", "write");
+    expect((await get("/api/nodes/n1/latest", "valid")).status).toBe(200);
+    expect(
+      (
+        await get(
+          "/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z",
+          "valid",
+        )
+      ).status,
+    ).toBe(200);
+    current = { id: "a", username: "admin", role: "admin" };
+    includeUnassignedNode = false;
+    permissions.clear();
   });
 
   test("returns node data and preserves bigint IDs as strings", async () => {

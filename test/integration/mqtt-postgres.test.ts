@@ -4,7 +4,13 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { connect, type MqttClient } from "mqtt";
 
 import { createDbClient } from "../../src/infrastructure/db/client.ts";
-import { adminUsers, alerts, nodes, readings } from "../../src/infrastructure/db/schema.ts";
+import {
+  adminUsers,
+  alertEvents,
+  alerts,
+  nodes,
+  readings,
+} from "../../src/infrastructure/db/schema.ts";
 import { createTelemetryStore } from "../../src/infrastructure/db/telemetry-store.ts";
 import { startTelemetryIngestion } from "../../src/infrastructure/mqtt/telemetry-client.ts";
 import { createLogger } from "../../src/infrastructure/logging/logger.ts";
@@ -240,6 +246,18 @@ describe("MQTT telemetry to PostgreSQL", () => {
     } catch {}
     try {
       await dbClient.db
+        .delete(alertEvents)
+        .where(
+          inArray(alertEvents.nodeId, [
+            humidityNode,
+            concurrentHumidityNode,
+            invalidHumidityNode,
+            rollbackHumidityNode,
+          ]),
+        );
+    } catch {}
+    try {
+      await dbClient.db
         .delete(alerts)
         .where(
           inArray(alerts.nodeId, [
@@ -401,6 +419,16 @@ describe("MQTT telemetry to PostgreSQL", () => {
     expect(rows).toHaveLength(2);
     expect(rows.map(({ status }) => status).sort()).toEqual(["open", "resolved"]);
     expect(rows.find(({ status }) => status === "resolved")?.resolvedAt).toBeInstanceOf(Date);
+    expect(
+      (
+        await dbClient.db
+          .select({ transition: alertEvents.transition })
+          .from(alertEvents)
+          .where(eq(alertEvents.nodeId, humidityNode))
+      )
+        .map(({ transition }) => transition)
+        .sort(),
+    ).toEqual(["opened", "opened", "resolved"]);
   });
 
   test("rejects out-of-range humidity without persisting a reading or alert", async () => {
@@ -415,15 +443,15 @@ describe("MQTT telemetry to PostgreSQL", () => {
     ).toHaveLength(0);
   });
 
-  test("rolls back the reading when alert persistence fails", async () => {
+  test("rolls back reading and alert when transition event persistence fails", async () => {
     await dbClient.db.execute(
-      sql`ALTER TABLE alerts ADD CONSTRAINT alerts_integration_reject_value CHECK (value < 90) NOT VALID`,
+      sql`ALTER TABLE alert_events ADD CONSTRAINT alert_events_integration_reject_open CHECK (transition <> 'opened') NOT VALID`,
     );
     try {
       await expect(ingestHumidity(rollbackHumidityNode, 95)).rejects.toThrow();
     } finally {
       await dbClient.db.execute(
-        sql`ALTER TABLE alerts DROP CONSTRAINT alerts_integration_reject_value`,
+        sql`ALTER TABLE alert_events DROP CONSTRAINT alert_events_integration_reject_open`,
       );
     }
 
@@ -432,6 +460,12 @@ describe("MQTT telemetry to PostgreSQL", () => {
     ).toHaveLength(0);
     expect(
       await dbClient.db.select().from(alerts).where(eq(alerts.nodeId, rollbackHumidityNode)),
+    ).toHaveLength(0);
+    expect(
+      await dbClient.db
+        .select()
+        .from(alertEvents)
+        .where(eq(alertEvents.nodeId, rollbackHumidityNode)),
     ).toHaveLength(0);
   });
 
@@ -445,9 +479,14 @@ describe("MQTT telemetry to PostgreSQL", () => {
       savedReadings = await dbClient.db
         .select()
         .from(readings)
-        .where(eq(readings.nodeId, concurrentHumidityNode));
+        .where(eq(readings.nodeId, concurrentHumidityNode)),
+      savedEvents = await dbClient.db
+        .select({ transition: alertEvents.transition })
+        .from(alertEvents)
+        .where(eq(alertEvents.nodeId, concurrentHumidityNode));
     expect(savedAlerts).toHaveLength(1);
     expect(savedAlerts[0]?.status).toBe("open");
     expect(savedReadings).toHaveLength(8);
+    expect(savedEvents).toEqual([{ transition: "opened" }]);
   });
 });

@@ -54,7 +54,7 @@ export const createApp = (
   withRequestLogging(new Elysia(), logger)
     .get("/api/health", () => ({ status: "ok" }))
     .use(authRoutes(auth, origin, secure))
-    .use(nodesRoutes(nodes, auth, secure))
+    .use(nodesRoutes(nodes, auth, origin, secure))
     .use(alerts ? alertsRoutes(alerts, auth, { origin, secure }) : new Elysia());
 
 // oxlint-disable-next-line one-var -- This exported health-only app is intentionally distinct from createApp.

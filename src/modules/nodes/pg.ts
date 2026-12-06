@@ -1,12 +1,43 @@
 import { and, desc, eq, getTableColumns, gte, lt, sql } from "drizzle-orm";
+import { PostgresError } from "postgres";
 import type { createDbClient } from "../../infrastructure/db/client.ts";
 import { nodes, readings } from "../../infrastructure/db/schema.ts";
-import type { NodeSummary, NodesRepository, Reading } from "./repository.ts";
+import type { NodeRecord, NodeSummary, NodesRepository, Reading } from "./repository.ts";
 
 export type { NodeSummary, Reading } from "./repository.ts";
 
 export class PgNodesRepository implements NodesRepository {
   constructor(private readonly db: ReturnType<typeof createDbClient>["db"]) {}
+
+  async create(
+    input: Pick<NodeRecord, "nodeId" | "name" | "location">,
+  ): Promise<NodeRecord | null> {
+    try {
+      const [node] = await this.db.insert(nodes).values(input).returning();
+      return node ?? null;
+    } catch (error) {
+      if (
+        error instanceof PostgresError &&
+        error.code === "23505" &&
+        error.constraint_name === "nodes_pkey"
+      ) {
+        return null;
+      }
+      throw error;
+    }
+  }
+
+  async update(
+    nodeId: string,
+    input: Partial<Pick<NodeRecord, "name" | "location" | "isActive">>,
+  ): Promise<NodeRecord | null> {
+    const [node] = await this.db
+      .update(nodes)
+      .set(input)
+      .where(eq(nodes.nodeId, nodeId))
+      .returning();
+    return node ?? null;
+  }
 
   async list(): Promise<NodeSummary[]> {
     const latestReading = sql`LATERAL (

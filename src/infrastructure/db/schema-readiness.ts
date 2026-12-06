@@ -1,0 +1,28 @@
+export const isDatabaseSchemaReady = (
+  schema:
+    | {
+        nodes_ready?: boolean;
+        readings_ready?: boolean;
+        alerts_ready?: boolean;
+        alert_ack_user_column_ready?: boolean;
+        alert_events_ready?: boolean;
+        auth_users_ready?: boolean;
+        auth_sessions_ready?: boolean;
+        app_users_ready?: boolean;
+        user_sessions_ready?: boolean;
+        node_permissions_ready?: boolean;
+      }
+    | undefined,
+): boolean =>
+  Boolean(
+    schema?.nodes_ready &&
+    schema.readings_ready &&
+    schema.alerts_ready &&
+    schema.alert_ack_user_column_ready &&
+    schema.alert_events_ready &&
+    schema.auth_users_ready &&
+    schema.auth_sessions_ready &&
+    schema.app_users_ready &&
+    schema.user_sessions_ready &&
+    schema.node_permissions_ready,
+  );

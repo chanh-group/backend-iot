@@ -1,5 +1,5 @@
 import { NodesConstants } from "./constants.ts";
-import type { NodeSummary, NodesRepository, Reading } from "./repository.ts";
+import type { NodeRecord, NodeSummary, NodesRepository, Reading } from "./repository.ts";
 import { toReadingDto, type ReadingDto } from "./dto/readings.ts";
 import {
   decodeReadingCursor as decodeCursor,
@@ -45,6 +45,16 @@ export class NodesService {
     private readonly repository: NodesRepository,
     private readonly brokerConnected: () => boolean = () => false,
   ) {}
+
+  async create(input: Pick<NodeRecord, "nodeId" | "name" | "location">) {
+    const node = await this.repository.create(input);
+    return node ? { kind: "created" as const, node } : { kind: "conflict" as const };
+  }
+
+  async update(nodeId: string, input: Partial<Pick<NodeRecord, "name" | "location" | "isActive">>) {
+    const node = await this.repository.update(nodeId, input);
+    return node ? { kind: "updated" as const, node } : { kind: "not_found" as const };
+  }
 
   async list(now?: Date): Promise<(NodeSummary & { freshness: NodeFreshness })[]> {
     const listedNodes = await this.repository.list(),

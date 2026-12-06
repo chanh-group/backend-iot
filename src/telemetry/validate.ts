@@ -1,5 +1,6 @@
 import { TypeCompiler } from "@sinclair/typebox/compiler";
 import { t, type Static } from "elysia";
+import { isValidNodeId } from "../modules/nodes/node-id.ts";
 
 export const MAX_TELEMETRY_PAYLOAD_BYTES = 1024;
 
@@ -40,7 +41,7 @@ export const validateTelemetry = (
   }
 
   const topicMatch = /^granary\/(?<nodeId>[^/]+)\/telemetry$/.exec(topic);
-  if (!topicMatch) {
+  if (!topicMatch || !isValidNodeId(topicMatch.groups?.nodeId ?? "")) {
     return { ok: false, error: "invalid_topic" };
   }
 

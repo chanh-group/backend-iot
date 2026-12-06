@@ -1,8 +1,17 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { createDbClient } from "../../src/infrastructure/db/client.ts";
-import { adminSessions, adminUsers } from "../../src/infrastructure/db/schema.ts";
-import { createAuthServiceForDatabase } from "../../src/modules/auth/service.ts";
+import {
+  adminSessions,
+  adminUsers,
+  appUsers,
+  nodePermissions,
+  nodes,
+  userSessions,
+} from "../../src/infrastructure/db/schema.ts";
+import { AuthPg } from "../../src/modules/auth/pg.ts";
+import type { AuthRepository } from "../../src/modules/auth/repository.ts";
+import { AuthService, createAuthServiceForDatabase } from "../../src/modules/auth/service.ts";
 import { requireAuthTestDatabase } from "./require-isolated-config.ts";
 
 const url = requireAuthTestDatabase();
@@ -85,6 +94,130 @@ describe("admin auth with PostgreSQL", () => {
       .set({ expiresAt: new Date(Date.now() - 1_000) })
       .where(eq(adminSessions.id, session.id));
     expect(await auth.current(result.token)).toBeNull();
+  });
+
+  test("creates user accounts, grants node permissions, and invalidates disabled-user sessions", async () => {
+    const appUsername = `auth-user-${crypto.randomUUID()}`,
+      nodeId = `auth-node-${crypto.randomUUID()}`,
+      created = await auth.createUser(
+        { id: userId, role: "admin" },
+        appUsername,
+        "test-user-password-long-enough",
+      );
+    expect(created.kind).toBe("created");
+    if (created.kind !== "created") {
+      throw new Error("Expected created user");
+    }
+    // oxlint-disable-next-line one-var -- Use the narrowed create result before dependent cleanup setup.
+    const appUserId = created.user.id;
+    await database.db.insert(nodes).values({ nodeId });
+    try {
+      const grant = await auth.grantNodePermission(
+        { id: userId, role: "admin" },
+        { userId: appUserId, nodeId, permission: "write" },
+      );
+      expect(grant.kind).toBe("granted");
+      // oxlint-disable-next-line one-var -- Login follows the persisted permission grant.
+      const login = await auth.login(appUsername, "test-user-password-long-enough", "127.0.0.3");
+      expect(login.kind).toBe("success");
+      if (login.kind !== "success") {
+        throw new Error("Expected successful user login");
+      }
+      expect(login.user.role).toBe("user");
+      expect(await auth.current(login.token)).toEqual({
+        id: appUserId,
+        username: appUsername,
+        role: "user",
+      });
+      expect(await auth.hasNodePermission(login.user, nodeId, "read")).toBe(true);
+      expect(await auth.hasNodePermission(login.user, nodeId, "write")).toBe(true);
+      // oxlint-disable-next-line one-var -- Revoke is performed after checking both permission levels.
+      const revoked = await auth.revokeNodePermission(
+        { id: userId, role: "admin" },
+        appUserId,
+        nodeId,
+      );
+      expect(revoked.kind).toBe("revoked");
+      expect(await auth.hasNodePermission(login.user, nodeId, "read")).toBe(false);
+      // oxlint-disable-next-line one-var -- Inspect the persisted session after user login.
+      const [storedSession] = await database.db
+        .select()
+        .from(userSessions)
+        .where(eq(userSessions.userId, appUserId));
+      expect(storedSession?.tokenHash).not.toBe(login.token);
+      expect(await auth.disableUser({ id: userId, role: "admin" }, appUserId)).toEqual({
+        kind: "disabled",
+      });
+      expect(await auth.current(login.token)).toBeNull();
+      expect(
+        (await auth.login(appUsername, "test-user-password-long-enough", "127.0.0.4")).kind,
+      ).toBe("invalid");
+      await auth.logout(login.token);
+    } finally {
+      await database.db.delete(userSessions).where(eq(userSessions.userId, appUserId));
+      await database.db.delete(nodePermissions).where(eq(nodePermissions.userId, appUserId));
+      await database.db.delete(appUsers).where(eq(appUsers.id, appUserId));
+      await database.db.delete(nodes).where(eq(nodes.nodeId, nodeId));
+    }
+  });
+
+  test("does not issue a session when disable commits after password lookup", async () => {
+    const raceUsername = `auth-race-${crypto.randomUUID()}`,
+      created = await auth.createUser(
+        { id: userId, role: "admin" },
+        raceUsername,
+        "test-user-password-long-enough",
+      );
+    expect(created.kind).toBe("created");
+    if (created.kind !== "created") {
+      throw new Error("Expected created race-test user");
+    }
+    // oxlint-disable-next-line one-var -- Use the narrowed user result after the create assertion.
+    const raceUserId = created.user.id,
+      repository = new AuthPg(database.db);
+    let releaseLookup!: () => void, signalLookup!: () => void;
+    // oxlint-disable-next-line one-var -- Deferred barriers coordinate the deterministic race scenario.
+    const lookupGate = new Promise<void>((resolve) => {
+        releaseLookup = resolve;
+      }),
+      lookupReached = new Promise<void>((resolve) => {
+        signalLookup = resolve;
+      }),
+      raceRepository: AuthRepository = {
+        findUser: async (candidate) => {
+          const user = await repository.findUser(candidate);
+          if (candidate === raceUsername) {
+            signalLookup();
+            await lookupGate;
+          }
+          return user;
+        },
+        removeExpiredSessions: (now) => repository.removeExpiredSessions(now),
+        createSession: (user, tokenHash, expiresAt) =>
+          repository.createSession(user, tokenHash, expiresAt),
+        findActiveSessionUser: (tokenHash, now) => repository.findActiveSessionUser(tokenHash, now),
+        deleteSession: (tokenHash) => repository.deleteSession(tokenHash),
+      },
+      raceAuth = new AuthService(raceRepository);
+    try {
+      const login = raceAuth.login(raceUsername, "test-user-password-long-enough", "127.0.0.5");
+      await lookupReached;
+      // oxlint-disable-next-line one-var -- Disable follows the proven active-user lookup barrier.
+      const disabled = await auth.disableUser({ id: userId, role: "admin" }, raceUserId);
+      releaseLookup();
+      expect(disabled.kind).toBe("disabled");
+      expect((await login).kind).toBe("invalid");
+      // oxlint-disable-next-line one-var -- Inspect persisted sessions after the raced login completes.
+      const sessions = await database.db
+        .select()
+        .from(userSessions)
+        .where(eq(userSessions.userId, raceUserId));
+      expect(sessions).toHaveLength(0);
+    } finally {
+      releaseLookup();
+      await database.db.delete(userSessions).where(eq(userSessions.userId, raceUserId));
+      await database.db.delete(appUsers).where(eq(appUsers.id, raceUserId));
+    }
   });
 
   test("rejects bad passwords and locks an IP after eight failures", async () => {

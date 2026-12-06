@@ -39,6 +39,9 @@ describe("validateTelemetry", () => {
     for (const topic of [
       "granary//telemetry",
       "granary/a/b/telemetry",
+      "granary/a+/telemetry",
+      "granary/a#/telemetry",
+      `granary/a\u0000id/telemetry`,
       "granary/a/status",
       "x/a/telemetry",
     ]) {
@@ -86,6 +89,13 @@ describe("validateTelemetry", () => {
       ok: true,
       telemetry: sample,
     });
+  });
+
+  test("accepts otherwise unrestricted topic segment characters", () => {
+    const nodeId = "zone A.é:02";
+    expect(
+      validateTelemetry(`granary/${nodeId}/telemetry`, encode({ ...sample, node_id: nodeId })),
+    ).toMatchObject({ ok: true });
   });
 
   test("requires payload node ID to match topic", () => {

@@ -1,5 +1,6 @@
 import { createTelemetryStore } from "./src/infrastructure/db/telemetry-store.ts";
 import { createDbClient } from "./src/infrastructure/db/client.ts";
+import { isDatabaseSchemaReady } from "./src/infrastructure/db/schema-readiness.ts";
 import { connectTelemetryMqtt } from "./src/infrastructure/mqtt/telemetry-client.ts";
 import { createLogger } from "./src/infrastructure/logging/logger.ts";
 import { loadConfig } from "./src/config.ts";
@@ -63,16 +64,21 @@ const start = async () => {
         to_regclass('public.nodes') IS NOT NULL AS nodes_ready,
         to_regclass('public.readings') IS NOT NULL AS readings_ready,
         to_regclass('public.alerts') IS NOT NULL AS alerts_ready,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'alerts'
+            AND column_name = 'acknowledged_by_user_id'
+        ) AS alert_ack_user_column_ready,
+        to_regclass('public.alert_events') IS NOT NULL AS alert_events_ready,
         to_regclass('public.admin_users') IS NOT NULL AS auth_users_ready,
-        to_regclass('public.admin_sessions') IS NOT NULL AS auth_sessions_ready
+        to_regclass('public.admin_sessions') IS NOT NULL AS auth_sessions_ready,
+        to_regclass('public.app_users') IS NOT NULL AS app_users_ready,
+        to_regclass('public.user_sessions') IS NOT NULL AS user_sessions_ready,
+        to_regclass('public.node_permissions') IS NOT NULL AS node_permissions_ready
     `;
-    if (
-      !schema?.nodes_ready ||
-      !schema.readings_ready ||
-      !schema.alerts_ready ||
-      !schema.auth_users_ready ||
-      !schema.auth_sessions_ready
-    ) {
+    if (!isDatabaseSchemaReady(schema)) {
       throw new Error("Database schema is not ready; apply Drizzle migrations before startup");
     }
 
