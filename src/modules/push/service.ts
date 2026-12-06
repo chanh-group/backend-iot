@@ -5,6 +5,10 @@ export interface FcmTokenCipher {
   encrypt: (token: string) => Promise<string>;
 }
 
+export interface FcmTokenDecryptor {
+  decrypt: (ciphertext: string) => Promise<string>;
+}
+
 export interface PushActor {
   id: string;
   role: "admin" | "user";

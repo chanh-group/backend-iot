@@ -1,14 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import { createPushServiceForDatabase } from "../../../src/modules/push/create.ts";
+import {
+  createPushServiceForDatabase,
+  createPushWorkerForDatabase,
+} from "../../../src/modules/push/create.ts";
 import { PgPushRepository } from "../../../src/modules/push/pg.ts";
 
 describe("push database composition", () => {
-  test("requires an explicit encryption key and builds a service without generating one", () => {
-    const db = {} as ConstructorParameters<typeof PgPushRepository>[0];
+  test("requires encryption and FCM configuration through injected provider dependencies", () => {
+    const db = {} as ConstructorParameters<typeof PgPushRepository>[0],
+      encryptionKey = Buffer.alloc(32, 1).toString("base64url"),
+      accessTokenProvider = { getAccessToken: async () => "short-lived-token" };
     expect(() => createPushServiceForDatabase(db, "")).toThrow();
-    expect(
-      createPushServiceForDatabase(db, Buffer.alloc(32, 1).toString("base64url")),
-    ).toBeDefined();
+    expect(createPushServiceForDatabase(db, encryptionKey)).toBeDefined();
+    expect(() =>
+      createPushWorkerForDatabase({
+        db,
+        encryptionKey,
+        projectId: "test-project",
+        accessTokenProvider,
+        reporter: {
+          databaseUnavailable: () => {},
+          taskFailed: () => {},
+          tokenDecryptionFailure: () => {},
+        },
+      }),
+    ).not.toThrow();
   });
 });
 
