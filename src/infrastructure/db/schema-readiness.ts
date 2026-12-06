@@ -13,6 +13,8 @@ export const isDatabaseSchemaReady = (
         node_permissions_ready?: boolean;
         push_device_registrations_ready?: boolean;
         push_tasks_ready?: boolean;
+        commands_ready?: boolean;
+        command_deadline_column_ready?: boolean;
       }
     | undefined,
 ): boolean =>
@@ -28,5 +30,7 @@ export const isDatabaseSchemaReady = (
     schema.user_sessions_ready &&
     schema.node_permissions_ready &&
     schema.push_device_registrations_ready &&
-    schema.push_tasks_ready,
+    schema.push_tasks_ready &&
+    schema.commands_ready &&
+    schema.command_deadline_column_ready,
   );

@@ -10,6 +10,8 @@
     "test:integration:auth": "bun --config=test/integration/bunfig.toml test test/integration/auth-postgres.test.ts",
     "test:integration:nodes": "bun --config=test/integration/bunfig.toml test test/integration/nodes-postgres.test.ts",
     "test:integration:mqtt": "bun --config=test/integration/bunfig.toml test test/integration/mqtt-postgres.test.ts",
+    "test:integration:commands-mock": "bun --config=test/integration/bunfig.toml test test/integration/commands-mock.test.ts",
+    "test:integration:commands-mock:rest": "bun --config=test/integration/bunfig.toml test test/integration/commands-mock-rest.test.ts",
     "test:integration:realtime": "bun --config=test/integration/bunfig.toml test test/integration/realtime-websocket.test.ts",
     "test:integration:realtime:db": "bun --config=test/integration/bunfig.toml test test/integration/realtime-postgres.test.ts",
     "test:integration:push": "bun --config=test/integration/bunfig.toml test test/integration/push-postgres.test.ts",

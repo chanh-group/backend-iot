@@ -210,6 +210,37 @@ export const alertEvents = pgTable(
 );
 
 // oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const commands = pgTable(
+  "commands",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    nodeId: text("node_id")
+      .notNull()
+      .references(() => nodes.nodeId, { onDelete: "restrict" }),
+    issuedBy: text("issued_by").notNull(),
+    type: text("type").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+    publishStatus: text("publish_status").notNull().default("pending"),
+    publishedAt: timestamp("published_at", { withTimezone: true, mode: "date" }),
+    error: text("error"),
+    result: text("result").notNull().default("pending"),
+    respondedAt: timestamp("responded_at", { withTimezone: true, mode: "date" }),
+    ackDeadlineAt: timestamp("ack_deadline_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .default(sql`now() + interval '30 seconds'`),
+  },
+  (table) => [
+    index("commands_node_created_id_idx").on(table.nodeId, table.createdAt.desc(), table.id.desc()),
+    check("commands_type_check", sql`${table.type} = 'ping'`),
+    check(
+      "commands_publish_status_check",
+      sql`${table.publishStatus} IN ('pending', 'published', 'publish_failed', 'publish_unknown')`,
+    ),
+    check("commands_result_check", sql`${table.result} IN ('pending', 'pong', 'unknown')`),
+  ],
+);
+
+// oxlint-disable-next-line one-var -- Reading schema declaration remains separate from command table.
 export const readings = pgTable(
   "readings",
   {
