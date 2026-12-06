@@ -1,15 +1,21 @@
 import { and, eq, inArray } from "drizzle-orm";
 import type { Telemetry } from "../../telemetry/validate.ts";
+import type { Alert } from "../../modules/alerts/repository.ts";
 import { evaluateHumidityAlert } from "../../modules/alerts/humidity-rule.ts";
 import type { createDbClient } from "./client.ts";
 import { alertEvents, alerts, nodes, readings } from "./schema.ts";
 import { lastSeenAtSql } from "./timestamps.ts";
+import {
+  emitPostCommit,
+  type PostCommitEmitter,
+  type PostCommitEvent,
+} from "../../modules/post-commit.ts";
 
 type Database = ReturnType<typeof createDbClient>["db"];
 
-export const createTelemetryStore = (db: Database) => ({
+export const createTelemetryStore = (db: Database, postCommit?: PostCommitEmitter) => ({
   async saveIfActive(telemetry: Telemetry, receivedAt: Date): Promise<boolean> {
-    return db.transaction(async (tx) => {
+    const result = await db.transaction(async (tx) => {
       const [node] = await tx
         .select({ nodeId: nodes.nodeId })
         .from(nodes)
@@ -17,12 +23,15 @@ export const createTelemetryStore = (db: Database) => ({
         .for("update");
 
       if (!node) {
-        return false;
+        return { saved: false, events: [] as PostCommitEvent[] };
       }
+
+      // oxlint-disable-next-line one-var -- Collect post-commit events separately from the alert-rule lookup.
+      const events: PostCommitEvent[] = [{ type: "telemetry.received", telemetry, receivedAt }];
 
       // oxlint-disable-next-line one-var -- The alert lookup must complete before the derived rule action is evaluated.
       const [activeAlert] = await tx
-          .select({ id: alerts.id, status: alerts.status })
+          .select({ id: alerts.id, status: alerts.status, type: alerts.type, value: alerts.value })
           .from(alerts)
           .where(
             and(
@@ -76,6 +85,17 @@ export const createTelemetryStore = (db: Database) => ({
           transition: "opened",
           createdAt: receivedAt,
         });
+        events.push({
+          type: "alert.opened",
+          occurredAt: receivedAt,
+          alert: {
+            id: openedAlert.id,
+            nodeId: telemetry.node_id,
+            type: "humidity_high",
+            value: telemetry.humidity,
+            status: "open" as const,
+          } satisfies Pick<Alert, "id" | "nodeId" | "type" | "value" | "status">,
+        });
       } else if (action === "resolve" && activeAlert) {
         await tx
           .update(alerts)
@@ -87,6 +107,17 @@ export const createTelemetryStore = (db: Database) => ({
           transition: "resolved",
           createdAt: receivedAt,
         });
+        events.push({
+          type: "alert.resolved",
+          occurredAt: receivedAt,
+          alert: {
+            id: activeAlert.id,
+            nodeId: telemetry.node_id,
+            type: activeAlert.type,
+            value: activeAlert.value,
+            status: "resolved" as const,
+          } satisfies Pick<Alert, "id" | "nodeId" | "type" | "value" | "status">,
+        });
       }
 
       await tx
@@ -96,7 +127,13 @@ export const createTelemetryStore = (db: Database) => ({
         })
         .where(eq(nodes.nodeId, telemetry.node_id));
 
-      return true;
+      return { saved: true, events };
     });
+    if (result.saved) {
+      for (const event of result.events) {
+        emitPostCommit(postCommit, event);
+      }
+    }
+    return result.saved;
   },
 });

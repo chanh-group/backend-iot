@@ -18,5 +18,8 @@ export interface AlertsRepository {
     cursor?: { createdAt: string; id: string };
     userId?: string;
   }) => Promise<AlertListItem[]>;
-  acknowledge: (id: string, actor: AlertActor) => Promise<Alert | null>;
+  acknowledge: (
+    id: string,
+    actor: AlertActor,
+  ) => Promise<{ alert: Alert; changed: boolean } | null>;
 }

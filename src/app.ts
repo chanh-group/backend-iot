@@ -6,6 +6,7 @@ import { nodesRoutes } from "./modules/nodes/handle.ts";
 import type { NodesService } from "./modules/nodes/service.ts";
 import { alertsRoutes } from "./modules/alerts/handle.ts";
 import type { AlertsService } from "./modules/alerts/service.ts";
+import type { createRealtimeAdapter } from "./modules/realtime/handle.ts";
 
 type Logger = ReturnType<typeof createLogger>;
 
@@ -50,12 +51,14 @@ export const createApp = (
   secure: boolean,
   logger: Logger = defaultLogger,
   alerts?: AlertsService,
+  realtimeRoutes?: ReturnType<typeof createRealtimeAdapter>["routes"],
 ) =>
   withRequestLogging(new Elysia(), logger)
     .get("/api/health", () => ({ status: "ok" }))
     .use(authRoutes(auth, origin, secure))
     .use(nodesRoutes(nodes, auth, origin, secure))
-    .use(alerts ? alertsRoutes(alerts, auth, { origin, secure }) : new Elysia());
+    .use(alerts ? alertsRoutes(alerts, auth, { origin, secure }) : new Elysia())
+    .use(realtimeRoutes ?? new Elysia());
 
 // oxlint-disable-next-line one-var -- This exported health-only app is intentionally distinct from createApp.
 export const app = withRequestLogging(new Elysia(), defaultLogger).get("/api/health", () => ({

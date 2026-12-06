@@ -15,7 +15,7 @@ const alert = (id: string, status = "open") =>
     status,
     createdAt: new Date("2026-01-01T12:00:00.000Z"),
     cursorCreatedAt: "2026-01-01T12:00:00.000500Z",
-    acknowledgedAt: null,
+    acknowledgedAt: status === "ack" ? new Date("2026-01-01T12:01:00.000Z") : null,
     acknowledgedBy: null,
     acknowledgedByUserId: null,
     resolvedAt: null,
@@ -105,7 +105,12 @@ describe("AlertsService", () => {
   test("distinguishes missing and resolved alerts while allowing idempotent acknowledgements", async () => {
     const repository = {
         acknowledge: async (id: string) =>
-          id === "missing" ? null : alert(id, id === "resolved" ? "resolved" : "ack"),
+          id === "missing"
+            ? null
+            : {
+                alert: alert(id, id === "resolved" ? "resolved" : "ack"),
+                changed: id !== "resolved" && id !== "acked",
+              },
       },
       service = new AlertsService(repository as never);
     expect(await service.acknowledge("missing", { id: "admin", role: "admin" })).toEqual({
@@ -118,5 +123,26 @@ describe("AlertsService", () => {
       kind: "ok",
       alert: { status: "ack" },
     });
+  });
+
+  test("emits only newly committed ACK transitions and ignores emitter failures", async () => {
+    const events: unknown[] = [],
+      service = new AlertsService(
+        {
+          acknowledge: async (id: string) => ({ alert: alert(id, "ack"), changed: id === "new" }),
+        } as never,
+        {
+          emit: async (event) => {
+            events.push(event);
+            throw new Error("offline");
+          },
+        },
+      );
+    await service.acknowledge("new", { id: "admin", role: "admin" });
+    await service.acknowledge("old", { id: "admin", role: "admin" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ type: "alert.acknowledged", alert: { id: "new" } });
   });
 });

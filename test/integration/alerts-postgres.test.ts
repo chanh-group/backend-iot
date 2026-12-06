@@ -427,21 +427,21 @@ describe("alerts repository PostgreSQL", () => {
 
   test("acknowledges open once, preserves ack and resolved rows, and returns null when missing", async () => {
     const acknowledged = await repository.acknowledge(alertIds[0]!, adminActor());
-    expect(acknowledged?.status).toBe("ack");
-    expect(acknowledged?.acknowledgedBy).toBe(adminId);
-    expect(acknowledged?.acknowledgedAt).toBeInstanceOf(Date);
+    expect(acknowledged?.alert.status).toBe("ack");
+    expect(acknowledged?.alert.acknowledgedBy).toBe(adminId);
+    expect(acknowledged?.alert.acknowledgedAt).toBeInstanceOf(Date);
+    expect(acknowledged?.changed).toBe(true);
 
     // oxlint-disable-next-line one-var -- Separate declarations preserve the first/retry ACK assertions.
     const repeated = await repository.acknowledge(alertIds[0]!, adminActor());
-    expect(repeated).toEqual(acknowledged);
+    expect(repeated).toEqual({ alert: acknowledged!.alert, changed: false });
     expect(await repository.acknowledge(alertIds[1]!, adminActor())).toMatchObject({
-      status: "ack",
-      acknowledgedBy: adminId,
-      acknowledgedAt: start,
+      changed: false,
+      alert: { status: "ack", acknowledgedBy: adminId, acknowledgedAt: start },
     });
     expect(await repository.acknowledge(alertIds[2]!, adminActor())).toMatchObject({
-      status: "resolved",
-      resolvedAt: new Date(start.getTime() + 3_000),
+      changed: false,
+      alert: { status: "resolved", resolvedAt: new Date(start.getTime() + 3_000) },
     });
     expect(await repository.acknowledge(crypto.randomUUID(), adminActor())).toBeNull();
     // oxlint-disable-next-line one-var -- Read persisted events after the ACK assertions.
@@ -549,6 +549,6 @@ describe("alerts repository PostgreSQL", () => {
     // oxlint-disable-next-line one-var -- Read the final state only after both concurrent operations settle.
     const [final] = await database.db.select().from(alerts).where(eq(alerts.id, raceId));
     expect(final?.status).toBe("resolved");
-    expect((await repository.acknowledge(raceId, adminActor()))?.status).toBe("resolved");
+    expect((await repository.acknowledge(raceId, adminActor()))?.alert.status).toBe("resolved");
   });
 });

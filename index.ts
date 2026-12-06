@@ -11,6 +11,8 @@ import { PgNodesRepository } from "./src/modules/nodes/pg.ts";
 import { NodesService } from "./src/modules/nodes/service.ts";
 import { AlertsService } from "./src/modules/alerts/service.ts";
 import { PgAlertsRepository } from "./src/modules/alerts/pg.ts";
+import { createRealtimeAdapter } from "./src/modules/realtime/handle.ts";
+import { toRealtimeEvent } from "./src/modules/realtime/mapping.ts";
 
 const start = async () => {
   const config = loadConfig(),
@@ -83,7 +85,24 @@ const start = async () => {
     }
 
     // oxlint-disable-next-line one-var -- These dependent services are initialized in startup order.
-    const store = createTelemetryStore(database.db),
+    const auth = createAuthServiceForDatabase(database.db),
+      realtime = createRealtimeAdapter({
+        origin: config.authOrigin,
+        secure: config.environment === "production",
+        logger,
+        currentSession: async (token) => {
+          const user = await auth.current(token);
+          return user ? { id: user.id, role: user.role } : null;
+        },
+        canReadNode: (actor, nodeId) => auth.hasNodePermission(actor, nodeId, "read"),
+      }),
+      postCommit = {
+        emit: (event: Parameters<typeof toRealtimeEvent>[0]) =>
+          realtime.hub.publish(toRealtimeEvent(event)),
+        onError: (failure: { eventType: string; reason: "emitter_failed" }) =>
+          logger.error({ event: "realtime.emit_failed", ...failure }, "Realtime event failed"),
+      },
+      store = createTelemetryStore(database.db, postCommit),
       ingestReading = createIngestReading(store);
     mqtt = connectTelemetryMqtt(config.mqttUrl, ingestReading, logger, {
       username: config.mqttUsername,
@@ -91,12 +110,11 @@ const start = async () => {
       log: () => {},
     });
     // oxlint-disable-next-line one-var -- Auth and node services are separate startup dependencies.
-    const auth = createAuthServiceForDatabase(database.db),
-      nodes = new NodesService(
+    const nodes = new NodesService(
         new PgNodesRepository(database.db),
         () => mqtt?.isConnected() ?? false,
       ),
-      alerts = new AlertsService(new PgAlertsRepository(database.db));
+      alerts = new AlertsService(new PgAlertsRepository(database.db), postCommit);
     server = createApp(
       auth,
       nodes,
@@ -104,6 +122,7 @@ const start = async () => {
       config.environment === "production",
       logger,
       alerts,
+      realtime.routes,
     ).listen(config.port);
     logger.info({ event: "service.started", port: config.port }, "Backend started");
     process.once("SIGINT", () => void shutdown("SIGINT"));
