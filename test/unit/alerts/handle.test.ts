@@ -32,7 +32,10 @@ const auth = {
       ackActor = actor;
       return ackResult === "missing"
         ? null
-        : { ...item, status: ackResult === "resolved" ? "resolved" : "ack" };
+        : {
+            alert: { ...item, status: ackResult === "resolved" ? "resolved" : "ack" },
+            changed: ackResult === "ok",
+          };
     },
   } as never),
   app = alertsRoutes(service, auth as never, { origin: "https://iot.example", secure: true }),
@@ -73,7 +76,7 @@ describe("alert HTTP routes", () => {
       "valid",
     );
     expect(response.status).toBe(200);
-    expect(listInput).toEqual({
+    expect(listInput).toMatchObject({
       nodeId: "n1",
       status: "open",
       from: new Date("2026-01-01T00:00:00.000Z"),

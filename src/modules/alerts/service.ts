@@ -1,4 +1,5 @@
 import { AlertsConstants } from "./constants.ts";
+import { emitPostCommit, type PostCommitEmitter } from "../post-commit.ts";
 import type {
   Alert,
   AlertActor,
@@ -131,7 +132,10 @@ export const decodeAlertCursor = (
 };
 
 export class AlertsService {
-  constructor(private readonly repository: AlertsRepository) {}
+  constructor(
+    private readonly repository: AlertsRepository,
+    private readonly postCommit?: PostCommitEmitter,
+  ) {}
 
   async list(
     filters: AlertFilters,
@@ -161,16 +165,25 @@ export class AlertsService {
     actor: AlertActor | string,
     role: AlertActor["role"] = "admin",
   ): Promise<{ kind: "ok"; alert: Alert } | { kind: "missing" } | { kind: "resolved" }> {
-    const alert = await this.repository.acknowledge(
+    const result = await this.repository.acknowledge(
       id,
       typeof actor === "string" ? { id: actor, role } : actor,
     );
-    if (!alert) {
+    if (!result) {
       return { kind: "missing" };
     }
-    if (alert.status === "resolved") {
+    if (result.alert.status === "resolved") {
       return { kind: "resolved" };
     }
-    return { kind: "ok", alert };
+    if (result.changed) {
+      if (result.alert.acknowledgedAt) {
+        emitPostCommit(this.postCommit, {
+          type: "alert.acknowledged",
+          occurredAt: result.alert.acknowledgedAt,
+          alert: { ...result.alert, status: "ack" },
+        });
+      }
+    }
+    return { kind: "ok", alert: result.alert };
   }
 }

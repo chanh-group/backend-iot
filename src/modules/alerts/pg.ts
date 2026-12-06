@@ -65,7 +65,10 @@ export class PgAlertsRepository implements AlertsRepository {
     });
   }
 
-  async acknowledge(id: string, actor: AlertActor): Promise<Alert | null> {
+  async acknowledge(
+    id: string,
+    actor: AlertActor,
+  ): Promise<{ alert: Alert; changed: boolean } | null> {
     return this.db.transaction(async (tx) => {
       if (actor.role === "user") {
         const [user] = await tx
@@ -133,12 +136,12 @@ export class PgAlertsRepository implements AlertsRepository {
           nodeId: updated.nodeId,
           transition: "acknowledged",
         });
-        return updated;
+        return { alert: updated, changed: true };
       }
 
       // oxlint-disable-next-line one-var -- Keep the fallback read after the conditional update.
       const [existing] = await tx.select().from(alerts).where(eq(alerts.id, id)).limit(1);
-      return existing ?? null;
+      return existing ? { alert: existing, changed: false } : null;
     });
   }
 }
