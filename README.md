@@ -64,10 +64,11 @@ close operation fails.
 
 ## MQTT telemetry validation
 
-`src/telemetry/validate.ts` is a standalone payload/topic validator; it is not
-connected to MQTT ingestion or the database. It does not verify whether a node
-is registered. Any future ingest path must check registration before accepting
-or persisting telemetry, and must not create unknown nodes implicitly.
+MQTT telemetry ingestion subscribes to `granary/+/telemetry` and passes matching
+messages through `src/telemetry/validate.ts` before persistence. Invalid topics or
+payloads are rejected. Valid telemetry is saved only when its node is registered
+and active; unknown or inactive nodes are ignored, and ingestion never creates
+nodes implicitly. The database check and telemetry write run in a transaction.
 
 The validator returns only the known telemetry fields. `mode` and `state` are
 checked as non-empty strings, but their allowed values are not defined; callers
