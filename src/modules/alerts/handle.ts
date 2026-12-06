@@ -15,7 +15,7 @@ const toAlertDto = (alert: Alert & { cursorCreatedAt?: string }) => ({
   status: alert.status,
   created_at: alert.cursorCreatedAt ?? alert.createdAt.toISOString(),
   acknowledged_at: alert.acknowledgedAt?.toISOString() ?? null,
-  acknowledged_by: alert.acknowledgedBy,
+  acknowledged_by: alert.acknowledgedBy ?? alert.acknowledgedByUserId ?? null,
   resolved_at: alert.resolvedAt?.toISOString() ?? null,
 });
 
@@ -38,9 +38,6 @@ export const alertsRoutes = (
       if (!alertsUser) {
         return status(401, { error: "unauthorized" });
       }
-      if (alertsUser.role !== "admin") {
-        return status(403, { error: "forbidden" });
-      }
     })
     .onError(({ code, error, status }) => {
       if (
@@ -53,7 +50,10 @@ export const alertsRoutes = (
     })
     .get(
       "/api/alerts",
-      async ({ query, status }) => {
+      async ({ alertsUser, query, status }) => {
+        if (!alertsUser) {
+          return status(401, { error: "unauthorized" });
+        }
         // oxlint-disable-next-line one-var -- Pagination validation and filter normalization are independent inputs.
         const limit =
             query.limit === undefined ? AlertsConstants.policy.defaultLimit : Number(query.limit),
@@ -77,7 +77,7 @@ export const alertsRoutes = (
           return status(400, { error: "invalid_cursor" });
         }
         // oxlint-disable-next-line one-var -- Materialize the validated page before its public DTO mapping.
-        const page = await alerts.list(filters, limit, cursor);
+        const page = await alerts.list(filters, limit, { cursor, actor: alertsUser });
         return { items: page.items.map(toAlertDto), next_cursor: page.next_cursor };
       },
       {
@@ -105,7 +105,7 @@ export const alertsRoutes = (
         if (!alertsUser) {
           return status(401, { error: "unauthorized" });
         }
-        const result = await alerts.acknowledge(params.id, alertsUser.id);
+        const result = await alerts.acknowledge(params.id, alertsUser);
         if (result.kind === "missing") {
           return status(404, { error: "not_found" });
         }

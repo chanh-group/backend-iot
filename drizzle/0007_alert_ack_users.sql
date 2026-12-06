@@ -1,0 +1,2 @@
+ALTER TABLE "alerts" ADD COLUMN "acknowledged_by_user_id" uuid;--> statement-breakpoint
+ALTER TABLE "alerts" ADD CONSTRAINT "alerts_acknowledged_by_user_id_app_users_id_fk" FOREIGN KEY ("acknowledged_by_user_id") REFERENCES "public"."app_users"("id") ON DELETE restrict ON UPDATE no action;

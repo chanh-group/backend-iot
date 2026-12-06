@@ -17,7 +17,8 @@ const item = {
 };
 let user: unknown = { id: "admin-1", role: "admin" },
   ackResult: "ok" | "missing" | "resolved" = "ok",
-  listInput: unknown;
+  listInput: unknown,
+  ackActor: unknown;
 // oxlint-disable-next-line one-var -- Test dependencies and request helpers share the route fixture scope.
 const auth = {
     current: async (token?: string) => (token === "valid" ? user : null),
@@ -27,8 +28,8 @@ const auth = {
       listInput = input;
       return [item];
     },
-    acknowledge: async (_id: string, adminId: string) => {
-      expect(adminId).toBe("admin-1");
+    acknowledge: async (_id: string, actor: { id: string; role: string }) => {
+      ackActor = actor;
       return ackResult === "missing"
         ? null
         : { ...item, status: ackResult === "resolved" ? "resolved" : "ack" };
@@ -55,12 +56,14 @@ const auth = {
     );
 
 describe("alert HTTP routes", () => {
-  test("requires an authenticated admin", async () => {
+  test("requires authentication and delegates user scoping to the alert repository", async () => {
     expect((await get("/api/alerts")).status).toBe(401);
     expect((await acknowledge()).status).toBe(401);
     user = { id: "user-1", role: "user" };
-    expect((await get("/api/alerts", "valid")).status).toBe(403);
-    expect((await acknowledge("valid")).status).toBe(403);
+    expect((await get("/api/alerts", "valid")).status).toBe(200);
+    expect(listInput).toMatchObject({ userId: "user-1" });
+    expect((await acknowledge("valid")).status).toBe(200);
+    expect(ackActor).toEqual({ id: "user-1", role: "user" });
     user = { id: "admin-1", role: "admin" };
   });
 

@@ -3,6 +3,10 @@ import type { alerts } from "../../infrastructure/db/schema.ts";
 export type Alert = typeof alerts.$inferSelect;
 export type AlertListItem = Alert & { cursorCreatedAt: string };
 export type AlertStatus = "open" | "ack" | "resolved";
+export interface AlertActor {
+  id: string;
+  role: "admin" | "user";
+}
 
 export interface AlertsRepository {
   list: (input: {
@@ -12,6 +16,7 @@ export interface AlertsRepository {
     to?: Date;
     limit: number;
     cursor?: { createdAt: string; id: string };
+    userId?: string;
   }) => Promise<AlertListItem[]>;
-  acknowledge: (id: string, adminId: string) => Promise<Alert | null>;
+  acknowledge: (id: string, actor: AlertActor) => Promise<Alert | null>;
 }

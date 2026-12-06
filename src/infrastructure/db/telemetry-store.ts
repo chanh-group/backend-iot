@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import type { Telemetry } from "../../telemetry/validate.ts";
 import { evaluateHumidityAlert } from "../../modules/alerts/humidity-rule.ts";
 import type { createDbClient } from "./client.ts";
-import { alerts, nodes, readings } from "./schema.ts";
+import { alertEvents, alerts, nodes, readings } from "./schema.ts";
 import { lastSeenAtSql } from "./timestamps.ts";
 
 type Database = ReturnType<typeof createDbClient>["db"];
@@ -57,17 +57,36 @@ export const createTelemetryStore = (db: Database) => ({
       });
 
       if (action === "open") {
-        await tx.insert(alerts).values({
+        const [openedAlert] = await tx
+          .insert(alerts)
+          .values({
+            nodeId: telemetry.node_id,
+            type: "humidity_high",
+            value: telemetry.humidity,
+            status: "open",
+          })
+          .returning({ id: alerts.id });
+
+        if (!openedAlert) {
+          throw new Error("Alert insert did not return its ID");
+        }
+        await tx.insert(alertEvents).values({
+          alertId: openedAlert.id,
           nodeId: telemetry.node_id,
-          type: "humidity_high",
-          value: telemetry.humidity,
-          status: "open",
+          transition: "opened",
+          createdAt: receivedAt,
         });
       } else if (action === "resolve" && activeAlert) {
         await tx
           .update(alerts)
           .set({ status: "resolved", resolvedAt: receivedAt })
           .where(eq(alerts.id, activeAlert.id));
+        await tx.insert(alertEvents).values({
+          alertId: activeAlert.id,
+          nodeId: telemetry.node_id,
+          transition: "resolved",
+          createdAt: receivedAt,
+        });
       }
 
       await tx

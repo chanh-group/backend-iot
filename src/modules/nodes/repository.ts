@@ -8,8 +8,15 @@ export type NodeSummary = InferSelectModel<typeof nodes> & {
   latest: Reading | null;
 };
 
+export type NodeRecord = Omit<NodeSummary, "latest">;
+
 export interface NodesRepository {
   list: () => Promise<NodeSummary[]>;
+  create: (input: Pick<NodeRecord, "nodeId" | "name" | "location">) => Promise<NodeRecord | null>;
+  update: (
+    nodeId: string,
+    input: Partial<Pick<NodeRecord, "name" | "location" | "isActive">>,
+  ) => Promise<NodeRecord | null>;
   latest: (nodeId: string) => Promise<Reading | null>;
   // oxlint-disable-next-line max-params -- Repository history takes distinct filter and pagination inputs.
   history: (

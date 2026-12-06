@@ -1,9 +1,24 @@
 import { t } from "elysia";
 import { parseUtcIsoDateTime } from "../utc-cursor.ts";
+import { NodeIdPattern } from "../node-id.ts";
 
 export namespace NodesRequestDto {
   export const NodeParams = t.Object({
-    id: t.String({ minLength: 1, maxLength: 128 }),
+    id: t.String({ minLength: 1, maxLength: 128, pattern: NodeIdPattern.source }),
+  });
+
+  // oxlint-disable-next-line one-var -- Keep independent request payload schemas explicit.
+  export const CreateNode = t.Object({
+    nodeId: t.String({ minLength: 1, maxLength: 128, pattern: NodeIdPattern.source }),
+    name: t.Optional(t.Union([t.String(), t.Null()])),
+    location: t.Optional(t.Union([t.String(), t.Null()])),
+  });
+
+  // oxlint-disable-next-line one-var -- Keep independent request payload schemas explicit.
+  export const UpdateNode = t.Object({
+    name: t.Optional(t.Union([t.String(), t.Null()])),
+    location: t.Optional(t.Union([t.String(), t.Null()])),
+    isActive: t.Optional(t.Boolean()),
   });
 
   export class InvalidUtcDateTime extends Error {}

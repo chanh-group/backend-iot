@@ -3,6 +3,7 @@ import {
   bigint,
   boolean,
   check,
+  primaryKey,
   doublePrecision,
   index,
   integer,
@@ -25,6 +26,26 @@ export const adminUsers = pgTable(
   },
   (table) => [check("admin_users_singleton_check", sql`${table.singleton} = true`)],
 );
+
+// oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const appUsers = pgTable("app_users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  username: text("username").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  isActive: boolean("is_active").notNull().default(true),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+});
+
+// oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const userSessions = pgTable("user_sessions", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => appUsers.id, { onDelete: "restrict" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+});
 
 // oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
 export const adminSessions = pgTable(
@@ -54,6 +75,24 @@ export const nodes = pgTable("nodes", {
 });
 
 // oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const nodePermissions = pgTable(
+  "node_permissions",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => appUsers.id, { onDelete: "restrict" }),
+    nodeId: text("node_id")
+      .notNull()
+      .references(() => nodes.nodeId, { onDelete: "restrict" }),
+    permission: text("permission").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.nodeId] }),
+    check("node_permissions_permission_check", sql`${table.permission} IN ('read', 'write')`),
+  ],
+);
+
+// oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
 export const alerts = pgTable(
   "alerts",
   {
@@ -72,6 +111,9 @@ export const alerts = pgTable(
     acknowledgedBy: uuid("acknowledged_by").references(() => adminUsers.id, {
       onDelete: "restrict",
     }),
+    acknowledgedByUserId: uuid("acknowledged_by_user_id").references(() => appUsers.id, {
+      onDelete: "restrict",
+    }),
     resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: "date" }),
   },
   (table) => [
@@ -80,6 +122,26 @@ export const alerts = pgTable(
     uniqueIndex("alerts_one_active_per_node_type_idx")
       .on(table.nodeId, table.type)
       .where(sql`${table.status} IN ('open', 'ack')`),
+  ],
+);
+
+// oxlint-disable-next-line one-var -- Each table is an independent Drizzle schema export.
+export const alertEvents = pgTable(
+  "alert_events",
+  {
+    id: bigint("id", { mode: "bigint" }).generatedAlwaysAsIdentity().primaryKey(),
+    alertId: uuid("alert_id")
+      .notNull()
+      .references(() => alerts.id, { onDelete: "restrict" }),
+    nodeId: text("node_id").notNull(),
+    transition: text("transition").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  },
+  (table) => [
+    check(
+      "alert_events_transition_check",
+      sql`${table.transition} IN ('opened', 'acknowledged', 'resolved')`,
+    ),
   ],
 );
 

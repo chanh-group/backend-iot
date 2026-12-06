@@ -29,9 +29,7 @@ bunx drizzle-kit migrate
 bun run index.ts
 ```
 
-The migration command uses `DATABASE_URL` from the environment. Startup checks
-that the required `nodes`, `readings`, and auth tables exist before it connects MQTT,
-so an unavailable database or unapplied schema fails startup without subscribing.
+The migration command uses `DATABASE_URL` from the environment and applies checked-in migrations, including `0005_alert_events`, `0006_access_grants`, and `0007_alert_ack_users`. Apply migrations through `0007_alert_ack_users` before starting the service: startup requires the `nodes`, `readings`, `alerts`, `alert_events`, and auth tables, plus `alerts.acknowledged_by_user_id`, before connecting MQTT or serving requests. It fails startup if any are missing. Migration `0005_alert_events` creates the transition table without backfilling existing alerts; migration `0007_alert_ack_users` adds the ACK actor column and its foreign key.
 
 Set `AUTH_ORIGIN` to the exact browser origin (scheme, host, and optional port), for example `http://localhost:3000` in local development or `https://iot.example` in production. The backend rejects missing/foreign/`null` Origin values and non-JSON auth mutations. Only same-origin browser clients are supported; native Android auth is not supported. Do not put the backend behind a publicly reachable proxy unless the proxy/backend network boundary is restricted; login rate limiting uses the direct peer IP and deliberately ignores `X-Forwarded-For`.
 

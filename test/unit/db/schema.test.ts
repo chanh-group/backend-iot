@@ -3,8 +3,13 @@ import { getTableConfig } from "drizzle-orm/pg-core";
 import {
   adminSessions,
   adminUsers,
+  appUsers,
+  alertEvents,
+  alerts,
+  nodePermissions,
   nodes,
   readings,
+  userSessions,
 } from "../../../src/infrastructure/db/schema.ts";
 
 describe("telemetry database schema", () => {
@@ -31,6 +36,55 @@ describe("telemetry database schema", () => {
     ]);
     expect(sessions.indexes[0]?.config.name).toBe("admin_sessions_expiry_idx");
     expect(sessions.foreignKeys[0]?.reference().foreignTable).toBe(adminUsers);
+  });
+
+  test("defines separate application users, sessions, and explicit node grants", () => {
+    const users = getTableConfig(appUsers),
+      sessions = getTableConfig(userSessions),
+      grants = getTableConfig(nodePermissions);
+    expect(users.name).toBe("app_users");
+    expect(users.columns.map((column) => column.name)).toEqual([
+      "id",
+      "username",
+      "password_hash",
+      "is_active",
+      "created_at",
+    ]);
+    expect(users.columns.find((column) => column.name === "is_active")?.default).toBe(true);
+    expect(sessions.name).toBe("user_sessions");
+    expect(sessions.foreignKeys[0]?.reference().foreignTable).toBe(appUsers);
+    expect(grants.name).toBe("node_permissions");
+    expect(grants.columns.map((column) => column.name)).toEqual([
+      "user_id",
+      "node_id",
+      "permission",
+    ]);
+    expect(grants.primaryKeys[0]?.getName()).toBe("node_permissions_user_id_node_id_pk");
+    expect(grants.checks).toHaveLength(1);
+    expect(grants.foreignKeys.map((foreignKey) => foreignKey.reference().foreignTable)).toEqual([
+      appUsers,
+      nodes,
+    ]);
+    expect(grants.foreignKeys.every((foreignKey) => foreignKey.onDelete === "restrict")).toBe(true);
+  });
+
+  test("stores allowed alert transitions with an identity key and alert foreign key", () => {
+    const config = getTableConfig(alertEvents);
+    expect(config.columns.map((column) => column.name)).toEqual([
+      "id",
+      "alert_id",
+      "node_id",
+      "transition",
+      "created_at",
+    ]);
+    expect(alertEvents.id.mapFromDriverValue("9007199254740993")).toBe(9007199254740993n);
+    expect(config.checks).toHaveLength(1);
+    expect(config.foreignKeys[0]?.reference()).toMatchObject({
+      columns: [{ name: "alert_id" }],
+      foreignTable: alerts,
+      foreignColumns: [{ name: "id" }],
+    });
+    expect(config.foreignKeys[0]?.onDelete).toBe("restrict");
   });
 
   test("maps bigint reading IDs without losing integer precision", () => {

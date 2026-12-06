@@ -9,9 +9,14 @@ let loginResult:
         token: string;
         user: { id: string; username: string; role: "admin" };
       } = { kind: "invalid" },
-  currentUser: { id: string; username: string; role: "admin" } | null = null,
+  currentUser: { id: string; username: string; role: "admin" | "user" } | null = null,
+  grantedPermission: "read" | "write" | undefined,
   loggedOutToken: string | undefined,
-  throwOnLogin = false;
+  throwOnLogin = false,
+  createUserConflict = false,
+  missingPermissionTarget = false,
+  revokeMissingGrant = false,
+  disableMissingUser = false;
 const auth = {
     login: async () => {
       if (throwOnLogin) {
@@ -22,6 +27,36 @@ const auth = {
     current: async (token?: string) => (token === "opaque-session" ? currentUser : null),
     logout: async (token?: string) => {
       loggedOutToken = token;
+    },
+    createUser: async (actor: { role: "admin" | "user" }, username: string) => {
+      if (actor.role !== "admin") {
+        return { kind: "forbidden" as const };
+      }
+      if (createUserConflict) {
+        return { kind: "conflict" as const };
+      }
+      return {
+        kind: "created" as const,
+        user: { id: "user-id", username, role: "user" as const },
+      };
+    },
+    grantNodePermission: async (_actor: unknown, input: { permission?: "read" | "write" }) => {
+      grantedPermission = input.permission;
+      return missingPermissionTarget
+        ? { kind: "not_found" as const }
+        : { kind: "granted" as const };
+    },
+    revokeNodePermission: async (actor: { role: "admin" | "user" }) => {
+      if (actor.role !== "admin") {
+        return { kind: "forbidden" as const };
+      }
+      return revokeMissingGrant ? { kind: "not_found" as const } : { kind: "revoked" as const };
+    },
+    disableUser: async (actor: { role: "admin" | "user" }) => {
+      if (actor.role !== "admin") {
+        return { kind: "forbidden" as const };
+      }
+      return disableMissingUser ? { kind: "not_found" as const } : { kind: "disabled" as const };
     },
   },
   app = authRoutes(auth as never, "https://iot.example", true),
@@ -123,6 +158,156 @@ describe("auth request boundary", () => {
     expect(loggedOutToken).toBe("opaque-session");
   });
 
+  test("requires admin session for account creation and node permission grants", async () => {
+    currentUser = { id: "u1", username: "admin", role: "admin" };
+    const createUser = await app.handle(
+      new Request("https://iot.example/api/users", {
+        method: "POST",
+        headers: {
+          origin: "https://iot.example",
+          "content-type": "application/json",
+          cookie: "__Host-session=opaque-session",
+        },
+        body: JSON.stringify({ username: "new-user", password: "long-enough-user-password" }),
+      }),
+    );
+    expect(createUser.status).toBe(200);
+    expect(await createUser.json()).toEqual({
+      user: { id: "user-id", username: "new-user", role: "user" },
+    });
+
+    // oxlint-disable-next-line one-var -- Grant request follows the independent create-user assertion.
+    const grantUrl =
+        "https://iot.example/api/users/00000000-0000-4000-8000-000000000001/nodes/node-1/permission",
+      grantRequest = (body: string) =>
+        app.handle(
+          new Request(grantUrl, {
+            method: "POST",
+            headers: {
+              origin: "https://iot.example",
+              "content-type": "application/json",
+              cookie: "__Host-session=opaque-session",
+            },
+            body,
+          }),
+        ),
+      grant = await grantRequest("{}");
+    expect(grant.status).toBe(200);
+    expect(await grant.json()).toEqual({ status: "ok" });
+    expect(grantedPermission).toBeUndefined();
+    expect((await grantRequest(JSON.stringify({ permission: "write" }))).status).toBe(200);
+    expect(grantedPermission).toBe("write");
+    expect((await grantRequest(JSON.stringify({ permission: "admin" }))).status).toBe(400);
+
+    createUserConflict = true;
+    // oxlint-disable-next-line one-var -- Verify duplicate account response separately from success.
+    const duplicate = await app.handle(
+      new Request("https://iot.example/api/users", {
+        method: "POST",
+        headers: {
+          origin: "https://iot.example",
+          "content-type": "application/json",
+          cookie: "__Host-session=opaque-session",
+        },
+        body: JSON.stringify({ username: "new-user", password: "long-enough-user-password" }),
+      }),
+    );
+    expect(duplicate.status).toBe(409);
+    expect(await duplicate.json()).toEqual({ error: "username_unavailable" });
+    createUserConflict = false;
+
+    missingPermissionTarget = true;
+    // oxlint-disable-next-line one-var -- Verify missing FK targets map to a sanitized 404.
+    const missingTarget = await app.handle(
+      new Request(
+        "https://iot.example/api/users/00000000-0000-4000-8000-000000000001/nodes/node-1/permission",
+        {
+          method: "POST",
+          headers: {
+            origin: "https://iot.example",
+            "content-type": "application/json",
+            cookie: "__Host-session=opaque-session",
+          },
+          body: JSON.stringify({ permission: "write" }),
+        },
+      ),
+    );
+    expect(missingTarget.status).toBe(404);
+    expect(await missingTarget.json()).toEqual({ error: "not_found" });
+    missingPermissionTarget = false;
+
+    // oxlint-disable-next-line one-var -- Mutation request helper follows setup and uses active test state.
+    const adminMutation = (path: string, origin = "https://iot.example") =>
+      app.handle(
+        new Request(`https://iot.example${path}`, {
+          method: "POST",
+          headers: {
+            origin,
+            "content-type": "application/json",
+            cookie: "__Host-session=opaque-session",
+          },
+          body: "{}",
+        }),
+      );
+    // oxlint-disable-next-line one-var -- Revoke success is independent of the prior grant operation.
+    const revoke = await adminMutation(
+      "/api/users/00000000-0000-4000-8000-000000000001/nodes/node-1/permission/revoke",
+    );
+    expect(revoke.status).toBe(200);
+    expect(await revoke.json()).toEqual({ status: "ok" });
+    // oxlint-disable-next-line one-var -- Disable is an independent mutation response assertion.
+    const disable = await adminMutation("/api/users/00000000-0000-4000-8000-000000000001/disable");
+    expect(disable.status).toBe(200);
+    expect(await disable.json()).toEqual({ status: "ok" });
+    revokeMissingGrant = true;
+    expect(
+      (
+        await adminMutation(
+          "/api/users/00000000-0000-4000-8000-000000000001/nodes/node-1/permission/revoke",
+        )
+      ).status,
+    ).toBe(404);
+    revokeMissingGrant = false;
+    disableMissingUser = true;
+    expect(
+      (await adminMutation("/api/users/00000000-0000-4000-8000-000000000001/disable")).status,
+    ).toBe(404);
+    disableMissingUser = false;
+    expect(
+      (
+        await adminMutation(
+          "/api/users/00000000-0000-4000-8000-000000000001/disable",
+          "https://evil.example",
+        )
+      ).status,
+    ).toBe(403);
+
+    currentUser = { id: "u2", username: "user", role: "user" };
+    // oxlint-disable-next-line one-var -- Non-admin request is a separate authorization assertion.
+    const denied = await app.handle(
+      new Request("https://iot.example/api/users", {
+        method: "POST",
+        headers: {
+          origin: "https://iot.example",
+          "content-type": "application/json",
+          cookie: "__Host-session=opaque-session",
+        },
+        body: JSON.stringify({ username: "another-user", password: "long-enough-user-password" }),
+      }),
+    );
+    expect(denied.status).toBe(403);
+    expect(
+      (
+        await adminMutation(
+          "/api/users/00000000-0000-4000-8000-000000000001/nodes/node-1/permission/revoke",
+        )
+      ).status,
+    ).toBe(403);
+    expect(
+      (await adminMutation("/api/users/00000000-0000-4000-8000-000000000001/disable")).status,
+    ).toBe(403);
+  });
+
   test("sanitizes validation and internal errors and rejects cross-origin logout", async () => {
     const invalidBody = await app.handle(
       new Request("https://iot.example/api/auth/login", {
@@ -189,6 +374,7 @@ describe("auth request boundary", () => {
       body: requestBody,
     });
     expect(invalid.status).toBe(401);
+    expect(invalid.headers.get("set-cookie")).toBeNull();
     currentUser = null;
     expect((await app.handle(new Request("https://iot.example/api/auth/me"))).status).toBe(401);
   });
