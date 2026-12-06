@@ -5,9 +5,13 @@ topic read granary/+/status
 topic read granary/+/event
 topic write granary/+/cmd
 topic write granary/+/config
+topic write granary/+/mock/cmd
+topic read granary/+/mock/ack
 
 pattern write granary/%u/telemetry
 pattern write granary/%u/status
 pattern write granary/%u/event
 pattern read granary/%u/cmd
 pattern read granary/%u/config
+pattern read granary/%u/mock/cmd
+pattern write granary/%u/mock/ack

@@ -64,6 +64,20 @@
       "when": 1796550000000,
       "tag": "0008_push_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796553600000,
+      "tag": "0009_mock_ping_commands",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796557200000,
+      "tag": "0010_command_pong_deadline",
+      "breakpoints": true
     }
   ]
 }

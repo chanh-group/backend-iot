@@ -18,12 +18,17 @@ import {
   createPushWorkerForDatabase,
 } from "./src/modules/push/create.ts";
 import { createFcmAccessTokenProvider } from "./src/infrastructure/fcm/google-auth.ts";
+import { connectCommandMqtt } from "./src/infrastructure/mqtt/command-client.ts";
+import { PgCommandsRepository } from "./src/modules/commands/pg.ts";
+import { CommandsService } from "./src/modules/commands/service.ts";
 
 const start = async () => {
   const config = loadConfig(),
     logger = createLogger(config),
     database = createDbClient(config.databaseUrl);
   let mqtt: ReturnType<typeof connectTelemetryMqtt> | undefined,
+    commandMqtt: ReturnType<typeof connectCommandMqtt> | undefined,
+    commandsService: CommandsService | undefined,
     server: ReturnType<ReturnType<typeof createApp>["listen"]> | undefined,
     pushWorkerController: AbortController | undefined,
     pushWorkerTask: Promise<void> | undefined,
@@ -40,6 +45,7 @@ const start = async () => {
       for (const closeResource of [
         () => server?.stop(true),
         () => mqtt?.stop(),
+        () => commandMqtt?.stop(),
         () => {
           pushWorkerController?.abort();
           return pushWorkerTask?.catch(() => {});
@@ -91,7 +97,15 @@ const start = async () => {
         to_regclass('public.user_sessions') IS NOT NULL AS user_sessions_ready,
         to_regclass('public.node_permissions') IS NOT NULL AS node_permissions_ready,
         to_regclass('public.push_device_registrations') IS NOT NULL AS push_device_registrations_ready,
-        to_regclass('public.push_tasks') IS NOT NULL AS push_tasks_ready
+        to_regclass('public.push_tasks') IS NOT NULL AS push_tasks_ready,
+        to_regclass('public.commands') IS NOT NULL AS commands_ready,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'commands'
+            AND column_name = 'ack_deadline_at'
+        ) AS command_deadline_column_ready
     `;
     if (!isDatabaseSchemaReady(schema)) {
       throw new Error("Database schema is not ready; apply Drizzle migrations before startup");
@@ -122,6 +136,17 @@ const start = async () => {
       password: config.mqttPassword,
       log: () => {},
     });
+    commandMqtt = connectCommandMqtt(
+      config.mqttUrl,
+      (nodeId, commandId) =>
+        commandsService?.acknowledge(nodeId, commandId) ?? Promise.resolve(false),
+      logger,
+      {
+        username: config.mqttUsername,
+        password: config.mqttPassword,
+        log: () => {},
+      },
+    );
     // oxlint-disable-next-line one-var -- Auth and node services are separate startup dependencies.
     const nodes = new NodesService(
         new PgNodesRepository(database.db),
@@ -131,6 +156,10 @@ const start = async () => {
       push = config.push
         ? createPushServiceForDatabase(database.db, config.push.tokenEncryptionKey)
         : undefined;
+    commandsService = new CommandsService(
+      new PgCommandsRepository(database.db),
+      commandMqtt.publisher,
+    );
     if (config.push) {
       const worker = createPushWorkerForDatabase({
         db: database.db,
@@ -162,6 +191,7 @@ const start = async () => {
       alerts,
       realtime.routes,
       push,
+      commandsService,
     ).listen(config.port);
     if (!config.push) {
       logger.warn(

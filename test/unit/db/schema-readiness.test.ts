@@ -14,6 +14,8 @@ const readySchema = {
   node_permissions_ready: true,
   push_device_registrations_ready: true,
   push_tasks_ready: true,
+  commands_ready: true,
+  command_deadline_column_ready: true,
 };
 
 describe("database schema readiness", () => {
@@ -40,6 +42,8 @@ describe("database schema readiness", () => {
       "node_permissions_ready",
       "push_device_registrations_ready",
       "push_tasks_ready",
+      "commands_ready",
+      "command_deadline_column_ready",
     ] as const) {
       expect(isDatabaseSchemaReady({ ...readySchema, [table]: false })).toBe(false);
     }
