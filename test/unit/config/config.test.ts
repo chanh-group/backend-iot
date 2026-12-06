@@ -23,6 +23,26 @@ describe("parseConfig", () => {
     });
   });
 
+  test("enables push only when project ID and token encryption key are both configured", () => {
+    expect(parseConfig(requiredEnv).push).toBeUndefined();
+    expect(
+      parseConfig({
+        ...requiredEnv,
+        FCM_PROJECT_ID: "iot-project",
+        FCM_TOKEN_ENCRYPTION_KEY: "configured-out-of-band",
+      }).push,
+    ).toEqual({
+      projectId: "iot-project",
+      tokenEncryptionKey: "configured-out-of-band",
+    });
+    expect(() => parseConfig({ ...requiredEnv, FCM_PROJECT_ID: "iot-project" })).toThrow(
+      "must be configured together",
+    );
+    expect(() =>
+      parseConfig({ ...requiredEnv, FCM_TOKEN_ENCRYPTION_KEY: "configured-out-of-band" }),
+    ).toThrow("must be configured together");
+  });
+
   test("requires MQTT credentials without echoing secret values", () => {
     expect(() => parseConfig({ ...requiredEnv, MQTT_USERNAME: undefined })).toThrow(
       "MQTT_USERNAME",

@@ -2,6 +2,7 @@ import { Elysia, t } from "elysia";
 import { AuthConstants } from "./constants.ts";
 import { AuthRequestDto } from "./dto/request.ts";
 import { AuthResponseDto } from "./dto/response.ts";
+import { allowsHttpMutation, authenticateHttpRequest } from "./http.ts";
 import type { AuthService } from "./service.ts";
 
 export const authRoutes = (auth: AuthService, origin: string, secure: boolean) => {
@@ -13,7 +14,15 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     rejectCrossSite = (request: Request) =>
       request.headers.get("origin") !== origin ||
       request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
-        "application/json";
+        "application/json",
+    authenticate = (request: Request, cookieToken?: string) =>
+      authenticateHttpRequest(request, cookieToken, (token) => auth.current(token)),
+    authenticateMutation = async (request: Request, cookieToken?: string) => {
+      const result = await authenticate(request, cookieToken);
+      return result.kind === "authenticated" && !allowsHttpMutation(request, result.mode, origin)
+        ? { kind: "rejected" as const }
+        : result;
+    };
   return new Elysia({ name: "auth-routes" })
     .onError(({ code, status }) => {
       if (code === "VALIDATION") {
@@ -24,7 +33,7 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     .post(
       "/api/auth/login",
       async ({ body, cookie, request, server, status }) => {
-        if (rejectCrossSite(request)) {
+        if (request.headers.has("authorization") || rejectCrossSite(request)) {
           return status(403, { error: "forbidden" });
         }
         const ip = server?.requestIP(request)?.address;
@@ -67,17 +76,81 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
       },
     )
     .post(
-      "/api/users",
-      async ({ body, cookie, request, status }) => {
-        if (rejectCrossSite(request)) {
+      "/api/auth/native/login",
+      async ({ body, request, server, set, status }) => {
+        set.headers["Cache-Control"] = "no-store";
+        if (
+          request.headers.has("origin") ||
+          request.headers.has("authorization") ||
+          request.headers.has("cookie") ||
+          request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !==
+            "application/json"
+        ) {
           return status(403, { error: "forbidden" });
         }
-        const actor = await auth.current(cookie[cookieName]?.value);
-        if (!actor) {
+        const ip = server?.requestIP(request)?.address;
+        if (!ip) {
+          return status(503, { error: "login_unavailable" });
+        }
+        // oxlint-disable-next-line one-var -- Authenticate only after obtaining the native request peer IP.
+        const result = await auth.login(body.username, body.password, ip);
+        if (result.kind === "limited") {
+          return status(429, { error: "too_many_attempts" });
+        }
+        if (result.kind === "invalid") {
+          return status(401, { error: "invalid_credentials" });
+        }
+        return { user: result.user, token: result.token };
+      },
+      {
+        body: AuthRequestDto.Login,
+        response: {
+          200: AuthResponseDto.NativeLogin,
+          400: AuthResponseDto.Error,
+          403: AuthResponseDto.Error,
+          401: AuthResponseDto.Error,
+          429: AuthResponseDto.Error,
+          500: AuthResponseDto.Error,
+          503: AuthResponseDto.Error,
+        },
+      },
+    )
+    .post(
+      "/api/auth/native/logout",
+      async ({ request, status }) => {
+        const result = await authenticateMutation(request);
+        if (result.kind === "rejected") {
+          return status(403, { error: "forbidden" });
+        }
+        if (result.kind !== "authenticated" || result.mode !== "bearer") {
+          return status(401, { error: "unauthorized" });
+        }
+        await auth.logout(request.headers.get("authorization")?.slice("Bearer ".length));
+        return { status: "ok" as const };
+      },
+      {
+        body: AuthRequestDto.Logout,
+        response: {
+          200: AuthResponseDto.Logout,
+          400: AuthResponseDto.Error,
+          401: AuthResponseDto.Error,
+          403: AuthResponseDto.Error,
+          500: AuthResponseDto.Error,
+        },
+      },
+    )
+    .post(
+      "/api/users",
+      async ({ body, cookie, request, status }) => {
+        const authentication = await authenticateMutation(request, cookie[cookieName]?.value);
+        if (authentication.kind === "rejected") {
+          return status(403, { error: "forbidden" });
+        }
+        if (authentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
         // oxlint-disable-next-line one-var -- Creation result follows authentication/authorization checks.
-        const result = await auth.createUser(actor, body.username, body.password);
+        const result = await auth.createUser(authentication.actor, body.username, body.password);
         if (result.kind === "forbidden") {
           return status(403, { error: "forbidden" });
         }
@@ -108,15 +181,15 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     .post(
       "/api/users/:userId/nodes/:nodeId/permission",
       async ({ body, cookie, params, request, status }) => {
-        if (rejectCrossSite(request)) {
+        const authentication = await authenticateMutation(request, cookie[cookieName]?.value);
+        if (authentication.kind === "rejected") {
           return status(403, { error: "forbidden" });
         }
-        const actor = await auth.current(cookie[cookieName]?.value);
-        if (!actor) {
+        if (authentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
         // oxlint-disable-next-line one-var -- Grant result follows authentication/authorization checks.
-        const result = await auth.grantNodePermission(actor, {
+        const result = await auth.grantNodePermission(authentication.actor, {
           userId: params.userId,
           nodeId: params.nodeId,
           permission: body.permission,
@@ -156,15 +229,19 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     .post(
       "/api/users/:userId/nodes/:nodeId/permission/revoke",
       async ({ cookie, params, request, status }) => {
-        if (rejectCrossSite(request)) {
+        const authentication = await authenticateMutation(request, cookie[cookieName]?.value);
+        if (authentication.kind === "rejected") {
           return status(403, { error: "forbidden" });
         }
-        const actor = await auth.current(cookie[cookieName]?.value);
-        if (!actor) {
+        if (authentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
         // oxlint-disable-next-line one-var -- Revocation follows session and CSRF checks.
-        const result = await auth.revokeNodePermission(actor, params.userId, params.nodeId);
+        const result = await auth.revokeNodePermission(
+          authentication.actor,
+          params.userId,
+          params.nodeId,
+        );
         if (result.kind === "forbidden") {
           return status(403, { error: "forbidden" });
         }
@@ -200,15 +277,15 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     .post(
       "/api/users/:userId/disable",
       async ({ cookie, params, request, status }) => {
-        if (rejectCrossSite(request)) {
+        const authentication = await authenticateMutation(request, cookie[cookieName]?.value);
+        if (authentication.kind === "rejected") {
           return status(403, { error: "forbidden" });
         }
-        const actor = await auth.current(cookie[cookieName]?.value);
-        if (!actor) {
+        if (authentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
         // oxlint-disable-next-line one-var -- Disable follows session and CSRF checks.
-        const result = await auth.disableUser(actor, params.userId);
+        const result = await auth.disableUser(authentication.actor, params.userId);
         if (result.kind === "forbidden") {
           return status(403, { error: "forbidden" });
         }
@@ -240,18 +317,25 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     )
     .get(
       "/api/auth/me",
-      async ({ cookie, status }) => {
-        const user = await auth.current(cookie[cookieName]?.value);
-        if (!user) {
+      async ({ cookie, request, set, status }) => {
+        const authentication = await authenticate(request, cookie[cookieName]?.value);
+        if (authentication.kind === "rejected") {
+          return status(403, { error: "forbidden" });
+        }
+        if (authentication.kind !== "authenticated") {
           return status(401, { error: "unauthorized" });
         }
-        return { user };
+        if (authentication.mode === "bearer") {
+          set.headers["Cache-Control"] = "no-store";
+        }
+        return { user: authentication.actor };
       },
       {
         cookie,
         response: {
           200: AuthResponseDto.Me,
           401: AuthResponseDto.Error,
+          403: AuthResponseDto.Error,
           500: AuthResponseDto.Error,
         },
       },
@@ -259,7 +343,7 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
     .post(
       "/api/auth/logout",
       async ({ cookie, request, status }) => {
-        if (rejectCrossSite(request)) {
+        if (request.headers.has("authorization") || rejectCrossSite(request)) {
           return status(403, { error: "forbidden" });
         }
         await auth.logout(cookie[cookieName]?.value);

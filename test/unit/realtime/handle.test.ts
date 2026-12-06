@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   attachRealtimeSocket,
+  authenticateNativeRealtimeRequest,
   authenticateRealtimeRequest,
   createRealtimeAdapter,
   createRealtimeHub,
@@ -101,6 +102,50 @@ describe("realtime adapter", () => {
     expect(adapter.hub.size).toBe(0);
   });
 
+  it("runs the native route hooks and rejects session-store failures before upgrade", async () => {
+    const adapter = createRealtimeAdapter({
+        origin: "https://iot.example",
+        secure: true,
+        currentSession: async () => actor,
+        canReadNode: async () => true,
+        logger: quietLogger,
+      }),
+      hooks = adapter.routes.routes[1]!.hooks.websocket,
+      request = new Request("https://iot.example/ws/native", {
+        headers: { authorization: `Bearer ${"a".repeat(43)}` },
+      }),
+      status = (code: number, body: unknown) => ({ code, body }),
+      context = { request, set: { status: 200 }, status },
+      socket = Object.assign(new Socket(), { data: { request } });
+    await Reflect.apply(hooks.beforeHandle!, undefined, [context]);
+    Reflect.apply(hooks.open!, undefined, [socket]);
+    expect(adapter.hub.size).toBe(1);
+    Reflect.apply(hooks.close!, undefined, [socket]);
+    expect(adapter.hub.size).toBe(0);
+
+    // oxlint-disable-next-line one-var -- Keep the simulated storage failure setup separate from the successful socket case.
+    const failed = createRealtimeAdapter({
+        origin: "https://iot.example",
+        secure: true,
+        currentSession: async () => {
+          throw new Error("database unavailable");
+        },
+        canReadNode: async () => true,
+        logger: quietLogger,
+      }),
+      failedHooks = failed.routes.routes[1]!.hooks.websocket,
+      failedContext = {
+        request,
+        set: { status: 200 },
+        status,
+      };
+    expect(await Reflect.apply(failedHooks.beforeHandle!, undefined, [failedContext])).toEqual({
+      code: 503,
+      body: { error: "unavailable" },
+    });
+    expect(failedContext.set.status).toBe(503);
+  });
+
   it("exposes the Elysia routes and a publish hub for parent wiring", () => {
     const adapter = createRealtimeAdapter({
       origin: "https://iot.example",
@@ -112,12 +157,47 @@ describe("realtime adapter", () => {
 
     expect(adapter.routes.routes.map(({ method, path }) => ({ method, path }))).toEqual([
       { method: "WS", path: "/ws" },
+      { method: "WS", path: "/ws/native" },
     ]);
     expect(adapter.hub.size).toBe(0);
   });
 });
 
 describe("realtime handshake", () => {
+  it("authenticates native handshakes only with a valid Bearer session and no Origin", async () => {
+    const request = (headers: Record<string, string> = {}) =>
+        new Request("https://iot.example/ws/native", { headers }),
+      currentSession = async (token: string) => (token === "a".repeat(43) ? actor : null);
+    expect(
+      await authenticateNativeRealtimeRequest(
+        request({ authorization: `Bearer ${"a".repeat(43)}` }),
+        { currentSession },
+      ),
+    ).toEqual({ kind: "authenticated", token: "a".repeat(43) });
+    expect(
+      await authenticateNativeRealtimeRequest(
+        request({ authorization: `Bearer ${"a".repeat(43)}`, origin: "https://iot.example" }),
+        { currentSession },
+      ),
+    ).toEqual({ kind: "rejected", status: 403 });
+    expect(
+      await authenticateNativeRealtimeRequest(
+        request({ authorization: `Bearer ${"a".repeat(43)}`, cookie: "session=ambiguous" }),
+        { currentSession },
+      ),
+    ).toEqual({ kind: "rejected", status: 403 });
+    expect(
+      await authenticateNativeRealtimeRequest(request({ authorization: "Bearer invalid" }), {
+        currentSession,
+      }),
+    ).toEqual({ kind: "rejected", status: 401 });
+    expect(
+      await authenticateNativeRealtimeRequest(
+        request({ authorization: `Bearer ${"b".repeat(43)}` }),
+        { currentSession },
+      ),
+    ).toEqual({ kind: "rejected", status: 401 });
+  });
   const dependencies = {
     origin: "https://iot.example",
     secure: true,

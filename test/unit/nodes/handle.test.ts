@@ -34,7 +34,7 @@ const permissions = new Map<string, string>(),
       if (failAuth) {
         throw new Error("auth store unavailable");
       }
-      return token === "valid" ? current : null;
+      return token === "valid" || token === "b".repeat(43) ? current : null;
     },
     hasNodePermission: async (
       user: { id: string; role: string },
@@ -47,6 +47,21 @@ const permissions = new Map<string, string>(),
   },
   service = new NodesService(
     {
+      create: async (input: { nodeId: string; name: string | null; location: string | null }) => ({
+        ...input,
+        isActive: true,
+        lastSeenAt: null,
+      }),
+      update: async (
+        nodeId: string,
+        input: { name?: string | null; location?: string | null; isActive?: boolean },
+      ) => ({
+        nodeId,
+        name: input.name ?? null,
+        location: input.location ?? null,
+        isActive: true,
+        lastSeenAt: null,
+      }),
       list: async () => {
         if (failList) {
           throw new Error("db secret");
@@ -115,6 +130,66 @@ describe("node HTTP routes", () => {
       (await get("/api/nodes/n1/readings?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"))
         .status,
     ).toBe(401);
+  });
+
+  test("accepts native Bearer reads and mutations only without Origin or cookie ambiguity", async () => {
+    const token = "b".repeat(43),
+      nativeGet = (path: string, headers: Record<string, string> = {}) =>
+        app.handle(new Request(`https://iot.example${path}`, { headers })),
+      create = (headers: Record<string, string>) =>
+        app.handle(
+          new Request("https://iot.example/api/nodes", {
+            method: "POST",
+            headers: { "content-type": "application/json", ...headers },
+            body: JSON.stringify({ nodeId: "native-node" }),
+          }),
+        );
+    current = { id: "u", username: "user", role: "user" };
+    permissions.set("u:n1", "read");
+    expect((await nativeGet("/api/nodes", { authorization: `Bearer ${token}` })).status).toBe(200);
+    expect(
+      (await nativeGet("/api/nodes", { authorization: `Bearer ${"c".repeat(43)}` })).status,
+    ).toBe(401);
+    expect(
+      (await nativeGet("/api/nodes/n1/latest", { authorization: `Bearer ${token}` })).status,
+    ).toBe(200);
+    expect(
+      (
+        await nativeGet("/api/nodes", {
+          authorization: `Bearer ${token}`,
+          origin: "https://iot.example",
+        })
+      ).status,
+    ).toBe(403);
+    current = { id: "a", username: "admin", role: "admin" };
+    expect((await create({ authorization: `Bearer ${token}` })).status).toBe(201);
+    expect(
+      (
+        await create({
+          authorization: `Bearer ${token}`,
+          origin: "https://iot.example",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await create({
+          authorization: `Bearer ${token}`,
+          cookie: "__Host-session=valid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await create({
+          cookie: "__Host-session=valid",
+          origin: "https://iot.example",
+        })
+      ).status,
+    ).toBe(201);
+    expect((await create({ cookie: "__Host-session=valid" })).status).toBe(403);
+    current = { id: "a", username: "admin", role: "admin" };
+    permissions.clear();
   });
 
   test("filters list and returns the same not-found response for an unassigned node", async () => {

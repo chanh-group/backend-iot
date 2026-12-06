@@ -9,6 +9,11 @@ import {
   nodes,
   userSessions,
 } from "../../src/infrastructure/db/schema.ts";
+import { createApp } from "../../src/app.ts";
+import { AlertsService } from "../../src/modules/alerts/service.ts";
+import { PgAlertsRepository } from "../../src/modules/alerts/pg.ts";
+import { PgNodesRepository } from "../../src/modules/nodes/pg.ts";
+import { NodesService } from "../../src/modules/nodes/service.ts";
 import { AuthPg } from "../../src/modules/auth/pg.ts";
 import type { AuthRepository } from "../../src/modules/auth/repository.ts";
 import { AuthService, createAuthServiceForDatabase } from "../../src/modules/auth/service.ts";
@@ -41,6 +46,61 @@ describe("admin auth with PostgreSQL", () => {
       await database.db.delete(adminUsers).where(eq(adminUsers.id, userId));
     }
     await database.client.end();
+  });
+
+  test("authenticates real Bearer sessions across HTTP auth, nodes, and alerts routes", async () => {
+    const login = await auth.login(username, "test-only-password-which-is-long", "127.0.0.9");
+    if (login.kind !== "success") {
+      throw new Error("Expected a successful isolated native API login");
+    }
+    // oxlint-disable-next-line one-var -- Build an isolated HTTP app after creating a persisted session.
+    const application = createApp(
+        auth,
+        new NodesService(new PgNodesRepository(database.db)),
+        "http://localhost",
+        false,
+        undefined,
+        new AlertsService(new PgAlertsRepository(database.db)),
+      ),
+      server = application.listen(0),
+      port = server.server?.port;
+    try {
+      if (port === undefined) {
+        throw new Error("Expected isolated HTTP test server to listen");
+      }
+      const headers = { authorization: `Bearer ${login.token}` },
+        [me, nodeList, alertList] = await Promise.all([
+          fetch(`http://127.0.0.1:${port}/api/auth/me`, { headers }),
+          fetch(`http://127.0.0.1:${port}/api/nodes`, { headers }),
+          fetch(`http://127.0.0.1:${port}/api/alerts`, { headers }),
+        ]);
+      expect(me.status).toBe(200);
+      expect(await me.json()).toEqual({
+        user: { id: userId, username, role: "admin" },
+      });
+      expect(nodeList.status).toBe(200);
+      expect(alertList.status).toBe(200);
+      for (const response of [me, nodeList, alertList]) {
+        expect(response.headers.get("cache-control")).toBe("no-store");
+      }
+      expect(
+        (
+          await fetch(`http://127.0.0.1:${port}/api/auth/me`, {
+            headers: { ...headers, origin: "http://localhost" },
+          })
+        ).status,
+      ).toBe(403);
+      expect(
+        (
+          await fetch(`http://127.0.0.1:${port}/api/nodes`, {
+            headers: { ...headers, cookie: "session=ambiguous" },
+          })
+        ).status,
+      ).toBe(403);
+    } finally {
+      server.stop(true);
+      await auth.logout(login.token);
+    }
   });
 
   test("persists opaque sessions, resolves identity, and revokes on logout", async () => {

@@ -21,7 +21,8 @@ let user: unknown = { id: "admin-1", role: "admin" },
   ackActor: unknown;
 // oxlint-disable-next-line one-var -- Test dependencies and request helpers share the route fixture scope.
 const auth = {
-    current: async (token?: string) => (token === "valid" ? user : null),
+    current: async (token?: string) =>
+      token === "valid" || token === "b".repeat(43) ? user : null,
   },
   service = new AlertsService({
     list: async (input: Parameters<AlertsRepository["list"]>[0]) => {
@@ -68,6 +69,64 @@ describe("alert HTTP routes", () => {
     expect((await acknowledge("valid")).status).toBe(200);
     expect(ackActor).toEqual({ id: "user-1", role: "user" });
     user = { id: "admin-1", role: "admin" };
+  });
+
+  test("accepts native Bearer reads and ACK only without Origin or mixed credentials", async () => {
+    const token = "b".repeat(43),
+      nativeRequest = (path: string, method = "GET", headers: Record<string, string> = {}) =>
+        app.handle(
+          new Request(`https://iot.example${path}`, {
+            method,
+            headers: {
+              ...(method === "PATCH" ? { "content-type": "application/json" } : {}),
+              ...headers,
+            },
+            ...(method === "PATCH" ? { body: "{}" } : {}),
+          }),
+        );
+    expect(
+      (await nativeRequest("/api/alerts", "GET", { authorization: `Bearer ${token}` })).status,
+    ).toBe(200);
+    expect(
+      (
+        await nativeRequest("/api/alerts", "GET", {
+          authorization: `Bearer ${"c".repeat(43)}`,
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await nativeRequest(`/api/alerts/${item.id}/ack`, "PATCH", {
+          authorization: `Bearer ${token}`,
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await nativeRequest(`/api/alerts/${item.id}/ack`, "PATCH", {
+          authorization: `Bearer ${token}`,
+          origin: "https://iot.example",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await nativeRequest(`/api/alerts/${item.id}/ack`, "PATCH", {
+          authorization: `Bearer ${token}`,
+          cookie: "__Host-session=valid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (
+        await nativeRequest(`/api/alerts/${item.id}/ack`, "PATCH", {
+          cookie: "__Host-session=valid",
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await nativeRequest("/api/alerts", "GET", { authorization: "Bearer invalid" })).status,
+    ).toBe(403);
   });
 
   test("validates list filters and normalizes them for pagination", async () => {

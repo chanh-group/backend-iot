@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from "bun:test";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { createDbClient } from "../../src/infrastructure/db/client.ts";
 import {
   adminUsers,
@@ -8,6 +8,7 @@ import {
   appUsers,
   nodePermissions,
   nodes,
+  pushTasks,
   readings,
 } from "../../src/infrastructure/db/schema.ts";
 import { createTelemetryStore } from "../../src/infrastructure/db/telemetry-store.ts";
@@ -256,6 +257,16 @@ describe("realtime persistence and authorization with PostgreSQL", () => {
         "acknowledged",
         "resolved",
       ]);
+      // oxlint-disable-next-line one-var -- Compare durable push jobs to the committed alert transition history.
+      const pushTransitions = await database.db
+        .select({ transition: pushTasks.transition })
+        .from(pushTasks)
+        .where(eq(pushTasks.alertId, openedAlert.id));
+      expect(pushTransitions.map(({ transition }) => transition).sort()).toEqual([
+        "acknowledged",
+        "opened",
+        "resolved",
+      ]);
 
       expect(await auth.revokeNodePermission(adminActor, appUserId, nodeId)).toEqual({
         kind: "revoked",
@@ -291,6 +302,14 @@ describe("realtime persistence and authorization with PostgreSQL", () => {
       }
       if (appUserId) {
         await database.db.delete(nodePermissions).where(eq(nodePermissions.userId, appUserId));
+        await database.db
+          .delete(pushTasks)
+          .where(
+            inArray(
+              pushTasks.alertId,
+              database.db.select({ id: alerts.id }).from(alerts).where(eq(alerts.nodeId, nodeId)),
+            ),
+          );
         await database.db.delete(alertEvents).where(eq(alertEvents.nodeId, nodeId));
         await database.db.delete(alerts).where(eq(alerts.nodeId, nodeId));
         await database.db.delete(appUsers).where(eq(appUsers.id, appUserId));

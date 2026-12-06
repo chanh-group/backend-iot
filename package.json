@@ -12,17 +12,20 @@
     "test:integration:mqtt": "bun --config=test/integration/bunfig.toml test test/integration/mqtt-postgres.test.ts",
     "test:integration:realtime": "bun --config=test/integration/bunfig.toml test test/integration/realtime-websocket.test.ts",
     "test:integration:realtime:db": "bun --config=test/integration/bunfig.toml test test/integration/realtime-postgres.test.ts",
+    "test:integration:push": "bun --config=test/integration/bunfig.toml test test/integration/push-postgres.test.ts",
     "typecheck": "bun check",
     "lint": "oxlint --deny-warnings",
     "lint:fix": "oxlint --fix",
     "fmt": "oxfmt --write .",
     "fmt:check": "oxfmt --check .",
-    "bootstrap-admin": "bun run scripts/bootstrap-admin.ts"
+    "bootstrap-admin": "bun run scripts/bootstrap-admin.ts",
+    "dev": "bun run --watch index.ts"
   },
   "dependencies": {
     "@sinclair/typebox": "0.34.52",
     "drizzle-orm": "^0.45.4",
     "elysia": "^1.4.32",
+    "google-auth-library": "11.3.4",
     "mqtt": "^5.17.0",
     "pino": "^10.4.0",
     "postgres": "^4.2.0"

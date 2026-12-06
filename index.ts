@@ -13,6 +13,11 @@ import { AlertsService } from "./src/modules/alerts/service.ts";
 import { PgAlertsRepository } from "./src/modules/alerts/pg.ts";
 import { createRealtimeAdapter } from "./src/modules/realtime/handle.ts";
 import { toRealtimeEvent } from "./src/modules/realtime/mapping.ts";
+import {
+  createPushServiceForDatabase,
+  createPushWorkerForDatabase,
+} from "./src/modules/push/create.ts";
+import { createFcmAccessTokenProvider } from "./src/infrastructure/fcm/google-auth.ts";
 
 const start = async () => {
   const config = loadConfig(),
@@ -20,6 +25,8 @@ const start = async () => {
     database = createDbClient(config.databaseUrl);
   let mqtt: ReturnType<typeof connectTelemetryMqtt> | undefined,
     server: ReturnType<ReturnType<typeof createApp>["listen"]> | undefined,
+    pushWorkerController: AbortController | undefined,
+    pushWorkerTask: Promise<void> | undefined,
     stopping: Promise<void> | undefined;
 
   // oxlint-disable-next-line one-var -- Shutdown closure is initialized after resource state and captures it.
@@ -33,6 +40,10 @@ const start = async () => {
       for (const closeResource of [
         () => server?.stop(true),
         () => mqtt?.stop(),
+        () => {
+          pushWorkerController?.abort();
+          return pushWorkerTask?.catch(() => {});
+        },
         () => database.client.end(),
         () => new Promise<void>((resolve) => logger.flush(() => resolve())),
       ]) {
@@ -78,7 +89,9 @@ const start = async () => {
         to_regclass('public.admin_sessions') IS NOT NULL AS auth_sessions_ready,
         to_regclass('public.app_users') IS NOT NULL AS app_users_ready,
         to_regclass('public.user_sessions') IS NOT NULL AS user_sessions_ready,
-        to_regclass('public.node_permissions') IS NOT NULL AS node_permissions_ready
+        to_regclass('public.node_permissions') IS NOT NULL AS node_permissions_ready,
+        to_regclass('public.push_device_registrations') IS NOT NULL AS push_device_registrations_ready,
+        to_regclass('public.push_tasks') IS NOT NULL AS push_tasks_ready
     `;
     if (!isDatabaseSchemaReady(schema)) {
       throw new Error("Database schema is not ready; apply Drizzle migrations before startup");
@@ -114,7 +127,32 @@ const start = async () => {
         new PgNodesRepository(database.db),
         () => mqtt?.isConnected() ?? false,
       ),
-      alerts = new AlertsService(new PgAlertsRepository(database.db), postCommit);
+      alerts = new AlertsService(new PgAlertsRepository(database.db), postCommit),
+      push = config.push
+        ? createPushServiceForDatabase(database.db, config.push.tokenEncryptionKey)
+        : undefined;
+    if (config.push) {
+      const worker = createPushWorkerForDatabase({
+        db: database.db,
+        encryptionKey: config.push.tokenEncryptionKey,
+        projectId: config.push.projectId,
+        accessTokenProvider: createFcmAccessTokenProvider(),
+      });
+      pushWorkerController = new AbortController();
+      pushWorkerTask = worker.run(pushWorkerController.signal);
+      void pushWorkerTask.catch(() => {
+        process.exitCode = 1;
+        try {
+          logger.error(
+            { event: "push.worker_failed" },
+            "FCM push worker stopped after an internal error",
+          );
+        } catch {
+          // Worker failure reporting must not prevent shutdown from awaiting the worker.
+        }
+        void shutdown("push_worker_failure");
+      });
+    }
     server = createApp(
       auth,
       nodes,
@@ -123,7 +161,14 @@ const start = async () => {
       logger,
       alerts,
       realtime.routes,
+      push,
     ).listen(config.port);
+    if (!config.push) {
+      logger.warn(
+        { event: "push.disabled_pending_tasks_accumulate" },
+        "FCM push is disabled; pending push tasks will accumulate and no push notifications will be sent",
+      );
+    }
     logger.info({ event: "service.started", port: config.port }, "Backend started");
     process.once("SIGINT", () => void shutdown("SIGINT"));
     process.once("SIGTERM", () => void shutdown("SIGTERM"));

@@ -16,7 +16,8 @@ describe("GET /api/health", () => {
     const composed = createApp(
       {
         login: async () => ({ kind: "invalid" as const }),
-        current: async () => null,
+        current: async (token?: string) =>
+          token === "x".repeat(43) ? { id: "u1", username: "test", role: "admin" } : null,
         logout: async () => undefined,
       } as never,
       {
@@ -28,9 +29,22 @@ describe("GET /api/health", () => {
       "https://iot.example",
       true,
     );
-    expect((await composed.handle(new Request("https://iot.example/api/auth/me"))).status).toBe(
-      401,
-    );
+    // oxlint-disable-next-line one-var -- Separate the unauthenticated response assertion from success cases.
+    const unauthorizedMe = await composed.handle(new Request("https://iot.example/api/auth/me"));
+    expect(unauthorizedMe.status).toBe(401);
+    expect(unauthorizedMe.headers.get("Cache-Control")).toBe("no-store");
+    // oxlint-disable-next-line one-var -- Group the native response requests for shared cache assertions.
+    const nativeHeaders = { authorization: `Bearer ${"x".repeat(43)}` },
+      nativeMe = await composed.handle(
+        new Request("https://iot.example/api/auth/me", { headers: nativeHeaders }),
+      ),
+      nativeNodes = await composed.handle(
+        new Request("https://iot.example/api/nodes", { headers: nativeHeaders }),
+      );
+    expect(nativeMe.status).toBe(200);
+    expect(nativeMe.headers.get("Cache-Control")).toBe("no-store");
+    expect(nativeNodes.status).toBe(200);
+    expect(nativeNodes.headers.get("Cache-Control")).toBe("no-store");
     expect(
       await (await composed.handle(new Request("https://iot.example/api/health"))).json(),
     ).toEqual({ status: "ok" });
@@ -38,6 +52,50 @@ describe("GET /api/health", () => {
     const protectedNodes = await composed.handle(new Request("https://iot.example/api/nodes"));
     expect(protectedNodes.status).toBe(401);
     expect(await protectedNodes.json()).toEqual({ error: "unauthorized" });
+    // oxlint-disable-next-line one-var -- Preserve the assertions above before probing the optional route.
+    const pushNotMounted = await composed.handle(
+      new Request("https://iot.example/api/push/devices", { method: "POST" }),
+    );
+    expect(pushNotMounted.status).toBe(404);
+  });
+
+  test("mounts push registration only when a configured service is provided", async () => {
+    const composed = createApp(
+      {
+        login: async () => ({ kind: "invalid" as const }),
+        current: async () => ({ id: "u1", username: "test", role: "user" as const }),
+        logout: async () => undefined,
+      } as never,
+      {
+        list: async () => [],
+        latest: async () => null,
+        history: async () => [],
+        exists: async () => false,
+      } as never,
+      "https://iot.example",
+      true,
+      undefined,
+      undefined,
+      undefined,
+      {
+        register: async () => ({ kind: "registered" as const }),
+        unregister: async () => ({ kind: "unregistered" as const }),
+      } as never,
+    );
+    // oxlint-disable-next-line one-var -- The configured app is asserted independently of its request.
+    const response = await composed.handle(
+      new Request("https://iot.example/api/push/devices", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${"x".repeat(43)}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ device_id: "phone", token: "fcm-device-token" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ status: "registered" });
   });
 
   test("returns not found for an unknown route", async () => {

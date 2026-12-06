@@ -109,6 +109,26 @@ describe("realtime websocket handshake integration", () => {
     socket.close();
   });
 
+  it("accepts native Bearer authentication without Origin/Cookie and rejects mixed native handshakes", async () => {
+    const token = "n".repeat(43);
+    adapter = createRealtimeAdapter({
+      origin,
+      secure: false,
+      currentSession: async (session) => (session === token ? actor : null),
+      canReadNode: async () => true,
+    });
+    adapter.routes.listen(0);
+    // oxlint-disable-next-line one-var -- Build the raw HTTP handshake after the local listener is started.
+    const host = `127.0.0.1:${adapter.routes.server!.port}`,
+      request = (authorization: string, requestOrigin?: string, cookie?: string) =>
+        `GET /ws/native HTTP/1.1\r\nHost: ${host}\r\n${requestOrigin ? `Origin: ${requestOrigin}\r\n` : ""}${cookie ? `Cookie: ${cookie}\r\n` : ""}Authorization: ${authorization}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n`;
+    expect(await handshakeStatus(request(`Bearer ${token}`))).toBe(101);
+    expect(await handshakeStatus(request(`Bearer ${token}`, origin))).toBe(403);
+    expect(await handshakeStatus(request(`Bearer ${token}`, undefined, `session=${token}`))).toBe(
+      403,
+    );
+  });
+
   it("rejects a disallowed Origin and a missing session before upgrade on a local Elysia server", async () => {
     adapter = createRealtimeAdapter({
       origin,

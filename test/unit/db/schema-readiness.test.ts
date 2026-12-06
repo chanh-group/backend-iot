@@ -12,6 +12,8 @@ const readySchema = {
   app_users_ready: true,
   user_sessions_ready: true,
   node_permissions_ready: true,
+  push_device_registrations_ready: true,
+  push_tasks_ready: true,
 };
 
 describe("database schema readiness", () => {
@@ -36,6 +38,8 @@ describe("database schema readiness", () => {
       "app_users_ready",
       "user_sessions_ready",
       "node_permissions_ready",
+      "push_device_registrations_ready",
+      "push_tasks_ready",
     ] as const) {
       expect(isDatabaseSchemaReady({ ...readySchema, [table]: false })).toBe(false);
     }

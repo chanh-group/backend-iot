@@ -22,6 +22,8 @@ const ConfigSchema = t.Object({
   ),
   PORT: t.Optional(t.String({ pattern: "^[0-9]+$" })),
   AUTH_ORIGIN: t.String({ minLength: 1 }),
+  FCM_PROJECT_ID: t.Optional(t.String({ minLength: 1 })),
+  FCM_TOKEN_ENCRYPTION_KEY: t.Optional(t.String({ minLength: 1 })),
 });
 
 type Environment = Static<typeof ConfigSchema>;
@@ -35,6 +37,10 @@ export interface AppConfig {
   logLevel: NonNullable<Environment["LOG_LEVEL"]>;
   port: number;
   authOrigin: string;
+  push?: {
+    projectId: string;
+    tokenEncryptionKey: string;
+  };
 }
 
 // oxlint-disable-next-line one-var -- Exported parser remains separate from the private schema and types.
@@ -48,6 +54,8 @@ export const parseConfig = (env: Record<string, string | undefined>): AppConfig 
     LOG_LEVEL: env.LOG_LEVEL,
     PORT: env.PORT,
     AUTH_ORIGIN: env.AUTH_ORIGIN,
+    FCM_PROJECT_ID: env.FCM_PROJECT_ID,
+    FCM_TOKEN_ENCRYPTION_KEY: env.FCM_TOKEN_ENCRYPTION_KEY,
   };
   if (!Value.Check(ConfigSchema, input)) {
     const missing = [
@@ -59,6 +67,12 @@ export const parseConfig = (env: Record<string, string | undefined>): AppConfig 
     ].filter((key) => !env[key]);
     throw new Error(
       `Invalid environment configuration${missing.length ? `; required: ${missing.join(", ")}` : ""}`,
+    );
+  }
+
+  if (Boolean(input.FCM_PROJECT_ID) !== Boolean(input.FCM_TOKEN_ENCRYPTION_KEY)) {
+    throw new Error(
+      "Invalid environment configuration: FCM_PROJECT_ID and FCM_TOKEN_ENCRYPTION_KEY must be configured together",
     );
   }
 
@@ -128,6 +142,14 @@ export const parseConfig = (env: Record<string, string | undefined>): AppConfig 
     logLevel: input.LOG_LEVEL ?? "info",
     port,
     authOrigin: authOrigin.origin,
+    ...(input.FCM_PROJECT_ID && input.FCM_TOKEN_ENCRYPTION_KEY
+      ? {
+          push: {
+            projectId: input.FCM_PROJECT_ID,
+            tokenEncryptionKey: input.FCM_TOKEN_ENCRYPTION_KEY,
+          },
+        }
+      : {}),
   };
 };
 

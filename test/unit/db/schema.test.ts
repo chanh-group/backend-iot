@@ -8,6 +8,8 @@ import {
   alerts,
   nodePermissions,
   nodes,
+  pushDeviceRegistrations,
+  pushTasks,
   readings,
   userSessions,
 } from "../../../src/infrastructure/db/schema.ts";
@@ -66,6 +68,61 @@ describe("telemetry database schema", () => {
       nodes,
     ]);
     expect(grants.foreignKeys.every((foreignKey) => foreignKey.onDelete === "restrict")).toBe(true);
+  });
+
+  test("constrains alert status and allows one active alert per node and type", () => {
+    const config = getTableConfig(alerts);
+    expect(config.checks).toHaveLength(1);
+    expect(config.checks[0]?.name).toBe("alerts_status_check");
+    expect(config.indexes.map((index) => index.config.name)).toEqual([
+      "alerts_node_created_id_idx",
+      "alerts_one_active_per_node_type_idx",
+    ]);
+    expect(config.foreignKeys.map((foreignKey) => foreignKey.onDelete)).toEqual([
+      "restrict",
+      "restrict",
+      "restrict",
+    ]);
+  });
+
+  test("requires exactly one session for each push registration", () => {
+    const config = getTableConfig(pushDeviceRegistrations);
+    expect(config.columns.map((column) => column.name)).toEqual([
+      "id",
+      "device_id",
+      "token_ciphertext",
+      "admin_session_id",
+      "user_session_id",
+      "created_at",
+      "updated_at",
+    ]);
+    expect(config.checks).toHaveLength(1);
+    expect(config.checks[0]?.name).toBe("push_device_registrations_one_session_check");
+    expect(config.indexes.map((index) => index.config.name)).toEqual([
+      "push_device_registrations_admin_device_idx",
+      "push_device_registrations_user_device_idx",
+    ]);
+    expect(config.foreignKeys.map((foreignKey) => foreignKey.onDelete)).toEqual([
+      "cascade",
+      "cascade",
+    ]);
+  });
+
+  test("constrains durable push task transitions, statuses, and attempts", () => {
+    const config = getTableConfig(pushTasks);
+    expect(config.columns.find((column) => column.name === "status")?.default).toBe("pending");
+    expect(config.columns.find((column) => column.name === "attempts")?.default).toBe(0);
+    expect(config.checks.map((constraint) => constraint.name)).toEqual([
+      "push_tasks_transition_check",
+      "push_tasks_status_check",
+      "push_tasks_attempts_check",
+    ]);
+    expect(config.indexes.map((index) => index.config.name)).toEqual([
+      "push_tasks_alert_transition_idx",
+      "push_tasks_pending_idx",
+    ]);
+    expect(config.foreignKeys[0]?.reference().foreignTable).toBe(alerts);
+    expect(config.foreignKeys[0]?.onDelete).toBe("restrict");
   });
 
   test("stores allowed alert transitions with an identity key and alert foreign key", () => {
