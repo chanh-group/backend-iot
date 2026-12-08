@@ -1,11 +1,50 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { PostgresError } from "postgres";
 import type { createDbClient } from "../../infrastructure/db/client.ts";
 import { appUsers, nodePermissions, userSessions } from "../../infrastructure/db/schema.ts";
-import type { AccessRepository, NodePermission } from "./repository.ts";
+import type {
+  AccessRepository,
+  AppUserSummary,
+  NodeGrantSummary,
+  NodePermission,
+} from "./repository.ts";
 
 export class PgAccessRepository implements AccessRepository {
   constructor(private readonly db: ReturnType<typeof createDbClient>["db"]) {}
+
+  async listUsers(): Promise<AppUserSummary[]> {
+    const users = await this.db
+        .select({
+          id: appUsers.id,
+          username: appUsers.username,
+          isActive: appUsers.isActive,
+          createdAt: appUsers.createdAt,
+        })
+        .from(appUsers)
+        .orderBy(asc(appUsers.createdAt), asc(appUsers.id)),
+      grants = await this.db
+        .select({
+          userId: nodePermissions.userId,
+          nodeId: nodePermissions.nodeId,
+          permission: nodePermissions.permission,
+        })
+        .from(nodePermissions)
+        .orderBy(asc(nodePermissions.nodeId)),
+      grantsByUser = new Map<string, NodeGrantSummary[]>();
+
+    for (const grant of grants) {
+      if (grant.permission === "read" || grant.permission === "write") {
+        const list = grantsByUser.get(grant.userId) ?? [];
+        list.push({ nodeId: grant.nodeId, permission: grant.permission });
+        grantsByUser.set(grant.userId, list);
+      }
+    }
+
+    return users.map((user) => ({
+      ...user,
+      permissions: grantsByUser.get(user.id) ?? [],
+    }));
+  }
 
   async createUser(input: { username: string; passwordHash: string }) {
     try {

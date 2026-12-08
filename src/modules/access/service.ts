@@ -8,6 +8,13 @@ export interface AccessActor {
 export class AccessService {
   constructor(private readonly repository: AccessRepository) {}
 
+  async listUsers(actor: AccessActor) {
+    if (actor.role !== "admin") {
+      return { kind: "forbidden" as const };
+    }
+    return { kind: "listed" as const, users: await this.repository.listUsers() };
+  }
+
   async createUser(actor: AccessActor, input: { username: string; passwordHash: string }) {
     if (actor.role !== "admin") {
       return { kind: "forbidden" as const };

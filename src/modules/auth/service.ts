@@ -110,6 +110,16 @@ export class AuthService {
     return user ? { id: user.id, username: user.username, role: user.role } : null;
   }
 
+  async listUsers(actor: { id: string; role: "admin" | "user" }) {
+    if (actor.role !== "admin") {
+      return { kind: "forbidden" as const };
+    }
+    if (!this.access) {
+      return { kind: "unavailable" as const };
+    }
+    return this.access.listUsers(actor);
+  }
+
   async createUser(
     actor: { id: string; role: "admin" | "user" },
     username: string,
