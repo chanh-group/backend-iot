@@ -139,6 +139,45 @@ export const authRoutes = (auth: AuthService, origin: string, secure: boolean) =
         },
       },
     )
+    .get(
+      "/api/users",
+      async ({ cookie, request, status }) => {
+        const authentication = await authenticate(request, cookie[cookieName]?.value);
+        if (authentication.kind === "rejected") {
+          return status(403, { error: "forbidden" });
+        }
+        if (authentication.kind !== "authenticated") {
+          return status(401, { error: "unauthorized" });
+        }
+        // oxlint-disable-next-line one-var -- Listing users follows session authentication.
+        const result = await auth.listUsers(authentication.actor);
+        if (result.kind === "forbidden") {
+          return status(403, { error: "forbidden" });
+        }
+        if (result.kind !== "listed") {
+          return status(503, { error: "user_list_unavailable" });
+        }
+        return {
+          items: result.users.map((user) => ({
+            id: user.id,
+            username: user.username,
+            isActive: user.isActive,
+            createdAt: user.createdAt.toISOString(),
+            permissions: user.permissions,
+          })),
+        };
+      },
+      {
+        cookie,
+        response: {
+          200: AuthResponseDto.ListUsers,
+          401: AuthResponseDto.Error,
+          403: AuthResponseDto.Error,
+          500: AuthResponseDto.Error,
+          503: AuthResponseDto.Error,
+        },
+      },
+    )
     .post(
       "/api/users",
       async ({ body, cookie, request, status }) => {

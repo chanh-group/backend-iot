@@ -20,6 +20,7 @@ describe("AccessService", () => {
         revokeNodePermission: async () => ({ kind: "revoked" }),
         disableUser: async () => ({ kind: "disabled" }),
         getNodePermission: async () => null,
+        listUsers: async () => [],
       });
 
     expect(await service.createUser(user, { username: "new", passwordHash: "hash" })).toEqual({
@@ -52,6 +53,7 @@ describe("AccessService", () => {
         revokeNodePermission: async () => ({ kind: "revoked" }),
         disableUser: async () => ({ kind: "disabled" }),
         getNodePermission: async () => null,
+        listUsers: async () => [],
       });
 
     expect(
@@ -89,6 +91,7 @@ describe("AccessService", () => {
       disableUser: async (userId) =>
         userId === "missing" ? { kind: "not_found" } : { kind: "disabled" },
       getNodePermission: async () => null,
+      listUsers: async () => [],
     });
 
     expect(await service.revokeNodePermission(user, { userId: "u1", nodeId: "n1" })).toEqual({
@@ -121,11 +124,37 @@ describe("AccessService", () => {
         disableUser: async () => ({ kind: "disabled" }),
         getNodePermission: async ({ userId, nodeId }) =>
           permissions.get([userId, nodeId].join(":")) ?? null,
+        listUsers: async () => [],
       });
 
     expect(await service.hasNodePermission(user, "node-1", "read")).toBe(true);
     expect(await service.hasNodePermission(user, "node-1", "write")).toBe(true);
     expect(await service.hasNodePermission(user, "node-2", "read")).toBe(false);
     expect(await service.hasNodePermission(admin, "node-2", "write")).toBe(true);
+  });
+
+  test("allows only admins to list users", async () => {
+    const listed = [
+        {
+          id: "u1",
+          username: "operator",
+          isActive: true,
+          createdAt: new Date("2026-12-08T10:00:00Z"),
+          permissions: [{ nodeId: "kho_A_01", permission: "write" as const }],
+        },
+      ],
+      service = new AccessService({
+        createUser: async () => {
+          throw new Error("Unexpected create user call");
+        },
+        grantNodePermission: async () => ({ kind: "granted" }),
+        revokeNodePermission: async () => ({ kind: "revoked" }),
+        disableUser: async () => ({ kind: "disabled" }),
+        getNodePermission: async () => null,
+        listUsers: async () => listed,
+      });
+
+    expect(await service.listUsers(user)).toEqual({ kind: "forbidden" });
+    expect(await service.listUsers(admin)).toEqual({ kind: "listed", users: listed });
   });
 });

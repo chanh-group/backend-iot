@@ -59,6 +59,23 @@ const auth = {
       }
       return disableMissingUser ? { kind: "not_found" as const } : { kind: "disabled" as const };
     },
+    listUsers: async (actor: { role: "admin" | "user" }) => {
+      if (actor.role !== "admin") {
+        return { kind: "forbidden" as const };
+      }
+      return {
+        kind: "listed" as const,
+        users: [
+          {
+            id: "u1",
+            username: "operator",
+            isActive: true,
+            createdAt: new Date("2026-12-08T10:00:00Z"),
+            permissions: [{ nodeId: "kho_A_01", permission: "write" as const }],
+          },
+        ],
+      };
+    },
   },
   app = authRoutes(auth as never, "https://iot.example", true),
   requestBody = JSON.stringify({
@@ -493,5 +510,41 @@ describe("auth request boundary", () => {
     expect(invalid.headers.get("set-cookie")).toBeNull();
     currentUser = null;
     expect((await app.handle(new Request("https://iot.example/api/auth/me"))).status).toBe(401);
+  });
+
+  test("lists users only for authenticated admin via cookie or native bearer", async () => {
+    currentUser = null;
+    expect((await app.handle(new Request("https://iot.example/api/users"))).status).toBe(401);
+
+    currentUser = { id: "user-1", username: "operator", role: "user" };
+    expect(
+      (
+        await app.handle(
+          new Request("https://iot.example/api/users", {
+            headers: { authorization: `Bearer ${"s".repeat(43)}` },
+          }),
+        )
+      ).status,
+    ).toBe(403);
+
+    currentUser = { id: "admin-1", username: "admin", role: "admin" };
+    // oxlint-disable-next-line one-var -- Separate declarations preserve test setup/act/assert phases.
+    const allowed = await app.handle(
+      new Request("https://iot.example/api/users", {
+        headers: { authorization: `Bearer ${"s".repeat(43)}` },
+      }),
+    );
+    expect(allowed.status).toBe(200);
+    expect(await allowed.json()).toEqual({
+      items: [
+        {
+          id: "u1",
+          username: "operator",
+          isActive: true,
+          createdAt: "2026-12-08T10:00:00.000Z",
+          permissions: [{ nodeId: "kho_A_01", permission: "write" }],
+        },
+      ],
+    });
   });
 });

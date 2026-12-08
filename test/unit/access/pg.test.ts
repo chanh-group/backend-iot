@@ -204,4 +204,52 @@ describe("PgAccessRepository", () => {
       ).grantNodePermission({ userId: "missing", nodeId: "missing", permission: "read" }),
     ).rejects.toBeInstanceOf(PostgresError);
   });
+
+  test("lists users with node permissions and skips unrecognized permissions", async () => {
+    const responses = [
+        [
+          {
+            id: "u1",
+            username: "operator",
+            isActive: true,
+            createdAt: new Date("2026-12-08T10:00:00Z"),
+          },
+          {
+            id: "u2",
+            username: "viewer",
+            isActive: false,
+            createdAt: new Date("2026-12-08T10:05:00Z"),
+          },
+        ],
+        [
+          { userId: "u1", nodeId: "kho_A_01", permission: "write" },
+          { userId: "u1", nodeId: "kho_A_02", permission: "invalid" },
+        ],
+      ],
+      chain: Record<string, (...args: unknown[]) => unknown> = {};
+    for (const method of ["select", "from"]) {
+      chain[method] = () => chain;
+    }
+    chain.orderBy = () => Promise.resolve(responses.shift() ?? []);
+    expect(
+      await new PgAccessRepository(
+        chain as unknown as ReturnType<typeof createDbClient>["db"],
+      ).listUsers(),
+    ).toEqual([
+      {
+        id: "u1",
+        username: "operator",
+        isActive: true,
+        createdAt: new Date("2026-12-08T10:00:00Z"),
+        permissions: [{ nodeId: "kho_A_01", permission: "write" }],
+      },
+      {
+        id: "u2",
+        username: "viewer",
+        isActive: false,
+        createdAt: new Date("2026-12-08T10:05:00Z"),
+        permissions: [],
+      },
+    ]);
+  });
 });

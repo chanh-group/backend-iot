@@ -17,6 +17,23 @@ export namespace AuthResponseDto {
   export const CreateUser = t.Object({
     user: t.Object({ id: t.String(), username: t.String(), role: t.Literal("user") }),
   });
+  // oxlint-disable-next-line one-var -- Keep list-users response separate from create-user DTO.
+  export const ListUsers = t.Object({
+    items: t.Array(
+      t.Object({
+        id: t.String(),
+        username: t.String(),
+        isActive: t.Boolean(),
+        createdAt: t.String(),
+        permissions: t.Array(
+          t.Object({
+            nodeId: t.String(),
+            permission: t.Union([t.Literal("read"), t.Literal("write")]),
+          }),
+        ),
+      }),
+    ),
+  });
   // oxlint-disable-next-line one-var -- Keep response schemas separately named for route declarations.
   export const GrantNodePermission = t.Object({ status: t.Literal("ok") });
   // oxlint-disable-next-line one-var -- Mutating admin routes return an explicit generic success DTO.
